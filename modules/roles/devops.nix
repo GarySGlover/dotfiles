@@ -1,4 +1,3 @@
-# [[file:../../modules.org::*DevOps][DevOps:1]]
 {
   flake.aspects =
     { aspects, ... }:
@@ -15,4 +14,3 @@
       };
     };
 }
-# DevOps:1 ends here

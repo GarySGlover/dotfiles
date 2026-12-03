@@ -1,4 +1,3 @@
-# [[file:../modules.org::*Xreal one pro update][Xreal one pro update:1]]
 {
   flake.aspects.entertainment.nixos = {
     # https://github.com/ianepreston/nixos/blob/979c358a70f64985dd122364588651981213e132/modules/hardware/xreal-headset.nix#L9
@@ -10,4 +9,3 @@
     '';
   };
 }
-# Xreal one pro update:1 ends here

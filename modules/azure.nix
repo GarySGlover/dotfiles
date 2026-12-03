@@ -1,4 +1,3 @@
-# [[file:../modules.org::*Azure][Azure:2]]
 {
   inputs,
   ...
@@ -69,4 +68,3 @@
       };
     };
 }
-# Azure:2 ends here

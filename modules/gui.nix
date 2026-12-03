@@ -1,4 +1,3 @@
-# [[file:../modules.org::*GUI][GUI:1]]
 {
   flake.aspects =
     { aspects, ... }:
@@ -25,4 +24,3 @@
       };
     };
 }
-# GUI:1 ends here

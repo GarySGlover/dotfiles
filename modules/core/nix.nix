@@ -1,4 +1,3 @@
-# [[file:../../modules.org::*Nix][Nix:1]]
 {
   flake.aspects.core = {
     homeManager =
@@ -17,4 +16,3 @@
     nixos = { };
   };
 }
-# Nix:1 ends here

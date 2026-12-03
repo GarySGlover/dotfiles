@@ -1,4 +1,3 @@
-# [[file:../../modules.org::*Niri][Niri:4]]
 {
   flake.aspects.tilingWindowManager.homeManager =
     { pkgs, config, ... }:
@@ -147,4 +146,3 @@
       };
     };
 }
-# Niri:4 ends here

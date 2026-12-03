@@ -1,4 +1,3 @@
-# [[file:../modules.org::*Video][Video:1]]
 { lib, ... }:
 {
   flake.aspects = {
@@ -26,4 +25,3 @@
     };
   };
 }
-# Video:1 ends here

@@ -1,4 +1,3 @@
-# [[file:../modules.org::*Style][Style:2]]
 {
   inputs,
   ...
@@ -67,4 +66,3 @@
     };
   };
 }
-# Style:2 ends here

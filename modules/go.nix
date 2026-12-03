@@ -1,4 +1,3 @@
-# [[file:../modules.org::*Go][Go:1]]
 {
   flake.aspects = {
     go.homeManager = { pkgs, ... }: {
@@ -8,4 +7,3 @@
     };
   };
 }
-# Go:1 ends here

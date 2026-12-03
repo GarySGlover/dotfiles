@@ -1,4 +1,3 @@
-# [[file:../../modules.org::*+niri][+niri:2]]
 {
   flake.aspects.editor.homeManager = {
     niri.configFiles.audio = {
@@ -9,4 +8,3 @@
     };
   };
 }
-# +niri:2 ends here

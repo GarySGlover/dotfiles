@@ -1,4 +1,3 @@
-# [[file:../modules.org::*Terminal][Terminal:1]]
 {
   flake.aspects = {
     terminal.homeManager =
@@ -39,4 +38,3 @@
       });
     };
 }
-# Terminal:1 ends here

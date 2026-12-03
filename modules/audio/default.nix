@@ -1,4 +1,3 @@
-# [[file:../../modules.org::*Audio][Audio:1]]
 {
   flake.aspects = {
     audio = {
@@ -35,4 +34,3 @@
     };
   };
 }
-# Audio:1 ends here

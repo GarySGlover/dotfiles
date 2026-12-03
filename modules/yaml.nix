@@ -1,4 +1,3 @@
-# [[file:../modules.org::*YAML][YAML:1]]
 {
   flake.aspects.yaml = {
     homeManager =
@@ -11,4 +10,3 @@
       };
   };
 }
-# YAML:1 ends here

@@ -1,4 +1,3 @@
-# [[file:../modules.org::*Project][Project:1]]
 {
   flake.aspects = {
     programming = {
@@ -9,4 +8,3 @@
     };
   };
 }
-# Project:1 ends here

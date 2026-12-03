@@ -1,4 +1,3 @@
-# [[file:../../modules.org::*Tiling Window Manager][Tiling Window Manager:1]]
 {
   ...
 }:
@@ -112,4 +111,3 @@
       };
     };
 }
-# Tiling Window Manager:1 ends here

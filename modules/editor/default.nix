@@ -1,4 +1,3 @@
-# [[file:../../modules.org::*Editor][Editor:1]]
 { ... }:
 {
   flake.aspects =
@@ -54,4 +53,3 @@
       };
     };
 }
-# Editor:1 ends here

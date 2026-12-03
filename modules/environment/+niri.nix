@@ -1,4 +1,3 @@
-# [[file:../../modules.org::*+niri][+niri:2]]
 {
   flake.aspects.environment.homeManager =
     { config, ... }:
@@ -11,4 +10,3 @@
       '';
     };
 }
-# +niri:2 ends here

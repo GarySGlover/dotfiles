@@ -1,4 +1,3 @@
-# [[file:../modules.org::*Kubernetes][Kubernetes:1]]
 {
   flake.aspects = {
     options = {
@@ -86,4 +85,3 @@
       });
     };
 }
-# Kubernetes:1 ends here

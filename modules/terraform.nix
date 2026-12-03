@@ -1,4 +1,3 @@
-# [[file:../modules.org::*Terraform][Terraform:1]]
 {
   flake.aspects.terraform = {
     homeManager =
@@ -25,4 +24,3 @@
     nixos = { };
   };
 }
-# Terraform:1 ends here

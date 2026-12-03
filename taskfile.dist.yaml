@@ -1,4 +1,3 @@
-# [[file:modules.org::*Taskfile][Taskfile:1]]
 version: '3'
 tasks:
   check:
@@ -49,4 +48,3 @@ tasks:
     desc: Build and boot nixos
     cmds:
     - task: nixos:boot
-# Taskfile:1 ends here

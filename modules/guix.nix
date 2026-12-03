@@ -1,4 +1,3 @@
-# [[file:../modules.org::*Guix][Guix:1]]
 {
   flake.aspects.guix = {
     homeManager =
@@ -23,4 +22,3 @@
     };
   };
 }
-# Guix:1 ends here

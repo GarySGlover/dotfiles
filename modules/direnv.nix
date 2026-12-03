@@ -1,4 +1,3 @@
-# [[file:../modules.org::*Direnv][Direnv:1]]
 {
   flake.aspects.direnv.homeManager = {
     programs.direnv = {
@@ -14,4 +13,3 @@
     };
   };
 }
-# Direnv:1 ends here

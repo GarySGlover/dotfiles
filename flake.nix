@@ -36,44 +36,8 @@
       inputs.flake-parts.follows = "flake-parts";
     };
     fourleafclover-nix-config = {
-      url = "git+https://codeberg.org/fourleafclover/nix-config.git?ref=makewith-emacs";
+      url = "git+https://codeberg.org/fourleafclover/nix-config.git";
       inputs.nixpkgs.follows = "nixpkgs";
-    };
-
-    # Emacs Packages
-    transient-compile = {
-      url = "github:gavv/transient-compile";
-      flake = false;
-    };
-    kbd-mode = {
-      url = "github:kmonad/kbd-mode";
-      flake = false;
-    };
-    eglot-booster = {
-      url = "github:jdtsmith/eglot-booster";
-      flake = false;
-    };
-    ws-butler = {
-      url = "github:lewang/ws-butler";
-      flake = false;
-    };
-    org-menu = {
-      url = "github:sheijk/org-menu";
-      flake = false;
-    };
-    gptel-quick = {
-      url = "github:karthink/gptel-quick";
-      flake = false;
-    };
-
-    # MCP Servers
-    modelcontextprotocol-servers = {
-      url = "github:modelcontextprotocol/servers";
-      flake = false;
-    };
-    azure-devops-mcp = {
-      url = "github:microsoft/azure-devops-mcp";
-      flake = false;
     };
   };
 
@@ -102,22 +66,7 @@
             pkgs = import inputs.nixpkgs {
               inherit system;
               config = import ./config.nix { inherit lib; };
-              overlays =
-                let
-                  overlayFiles = builtins.filter (file: builtins.match ".*\\.nix$" file != null) (
-                    builtins.attrNames (builtins.readDir ./legacy-modules/overlays)
-                  );
-                  importedOverlays = map (file: import (./legacy-modules/overlays + "/${file}") inputs) overlayFiles;
-                in
-                importedOverlays
-                ++ [
-                  # Upstream only adds `mkEmacsWith`; it deliberately no longer
-                  # replaces `emacs` (that broke nixpkgs' `emacsPackages =
-                  # emacs.pkgs`, used by `trivialBuild` and the
-                  # treesit-grammars setup), so the stock-`emacs` shim that used
-                  # to be needed here is gone.
-                  inputs.fourleafclover-nix-config.overlays.default
-                ];
+              overlays = [ inputs.fourleafclover-nix-config.overlays.default ];
             };
 
             extraSpecialArgs = {
@@ -140,8 +89,7 @@
                     }
                   )
                 ]
-                ++ (import ./legacy-modules/users/global)
-                ++ (import ./legacy-modules/users/clover);
+                ++ (import ./legacy-modules/users/global);
               };
             };
 

@@ -1,24 +1,43 @@
-# [[file:../modules.org::*ECA][ECA:2]]
 {
-  flake.aspects.editor.homeManager = { pkgs, inputs, ... }: {
-    home.packages = [
-      (inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.eca)
-    ];
-    xdg.configFile."eca/config.json".text = ''
-      {
-        "providers": {
-          "github-copilot": {
-            "url": "api.enterprise.githubcopilot.com",
-            "auth": {
-              "url": "https://next-plc.ghe.com"
+  flake.aspects.editor.homeManager =
+    {
+      pkgs,
+      inputs,
+      config,
+      ...
+    }:
+    let
+      secrets = import ../secrets/${config.home.username}-secrets.nix;
+    in
+    {
+      home.packages = [
+        (inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.eca)
+      ];
+      xdg.configFile."eca/config.json".text = ''
+        {
+          "providers": {
+            "github-copilot": {
+              "url": "api.enterprise.githubcopilot.com",
+              "auth": {
+                "url": "https://next-plc.ghe.com"
+              }
+            },
+            "deepseek": {
+              "api": "openai-chat",
+              "url": "https://api.deepseek.com",
+              "key": "${secrets.eca_deepseek_key}",
+              "models": {
+                "deepseek-chat": {},
+                "deepseek-coder": {},
+                "deepseek-reasoner": {}
+              }
             }
+          },
+          "mcpServers": { }
           }
-        },
-        "mcpServers": { }
         }
-      }
-    '';
-  };
+      '';
+    };
   perSystem =
     { pkgs, lib, ... }:
     {
@@ -80,4 +99,3 @@
       });
     };
 }
-# ECA:2 ends here

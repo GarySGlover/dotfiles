@@ -1,12 +1,8 @@
 {
-  lib,
-  config,
   pkgs,
   ...
 }:
 let
-  secrets = import ../../../../../secrets/${config.home.username}-secrets.nix;
-
   aspellEnglish = pkgs.aspellWithDicts (
     ds: with ds; [
       en
@@ -42,20 +38,6 @@ in
     ];
 
     home.file = {
-      # Populate authinfo file.
-      authinfo = {
-        target = ".authinfo";
-        text =
-          if (lib.hasAttr "auth_tokens" secrets) then
-            lib.concatStringsSep "\n" (
-              map (token: ''
-                machine ${token.machine} login ${token.login} password ${token.password}
-              '') secrets.auth_tokens
-            )
-          else
-            "";
-      };
-
       ".config/emacs/var/tree-sitter".source =
         "${pkgs.emacsPackages.treesit-grammars.with-all-grammars}/lib";
     };

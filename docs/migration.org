@@ -1,0 +1,730 @@
+#+TITLE: Migration plan: dotfiles → nix-config (+ private work repo)
+#+OPTIONS: toc:3 num:nil
+
+* Status
+
+Living document. Deliberately kept in =dotfiles= (the repo being retired) and *not* in
+=nix-config=: it contains work-shaped context that must not enter the public repo's
+history.
+
+Sections 1–2 are decisions in progress. Sections 3–5 are the verified inventory.
+Sections 6–9 are the plan and the decisions matrix still to be worked through.
+
+* 0. Decisions taken so far
+
+** D1 — Repo topology (DECIDED)
+Work-related configuration moves to a *separate private repo* that consumes =nix-config=.
+=nix-config= stays public and generic; nothing =@next.co.uk=-shaped lives in it (or in
+its history, which is why this doc is here).
+
+Why: no work information in a public repo, and it stays true when employment ends —
+the private repo can simply be archived while =nix-config= keeps working.
+
+Affects: the work user, work git identities, work Firefox profile + search engines,
+work ECA config, the work =homeConfigurations= output, the =azureDevOps= dev shell,
+and possibly the =azure= / =kubernetes= / =terraform= aspects (see D5).
+
+** D2 — Get secrets out of the repo (DECIDED)
+No secret *values* in any repo. Declarations committed; values live in a provider
+([[https://github.com/cachix/secretspec][secretspec]]).
+
+- *Session-time* secrets → =secretspec= with the =age= provider. Values go in an
+  age-encrypted file kept *outside* any repo, encrypted to the age identity already at
+  =~/.config/sops/age/keys.txt= — the same trust anchor sops-nix uses, so no new vendor
+  and no second key. Moving to Bitwarden (or anything else) later is a provider change,
+  not a rewrite.
+- *Boot-time* secrets → *ragenix*, see D15. (The =sops-nix= comparison that led there is
+  kept in D15 as the record.) Nothing can decrypt these before boot/login, which rules
+  out keyring and cloud providers entirely.
+- Multiple providers can be in play at once: a default provider *chain*, per-profile
+  overrides, per-secret =providers = [ … ]=, and provider aliases that map one logical
+  secret to different native coordinates per backend.
+
+** D0 — Before anything else: current secret state (VERIFIED)
+Facts, so the plan doesn't over- or under-react:
+
+- =secrets/**= is git-crypt encrypted (see =.gitattributes=: =secrets/** filter=git-crypt=).
+  Verified every historical blob of =secrets/clover-secrets.nix= starts with the
+  =\0GITCRYPT\0= header, i.e. *no plaintext token has ever been committed*.
+- Those files are, however, plaintext in this working tree: =clover-secrets.nix= holds
+  two API tokens (=api.openai.com=, =api.anthropic.com=) plus all git identities and the
+  work Firefox engines; =global.yaml= is sops-encrypted but =clover-secrets.nix= is only
+  git-crypt protected.
+- Both of those API tokens were *dead*: their only consumer was =~/.authinfo=
+  (generated in =editors/emacs/packages.nix= for =auth-source= to feed gptel), and
+  =nix-config= has no =auth-source= users at all — AI access is =eca= with its own
+  =providers.*.key=. The =~/.authinfo= generation and the =auth_tokens= block are both
+  deleted, so nothing needed rotating.
+- *Uncommitted working-tree changes* had added a DeepSeek API key in plaintext to
+  =modules.org= and =modules/eca.nix=. Neither =HEAD= nor history ever contained it.
+  Handled in Phase A: the key now lives in the git-crypt secrets file and both modules
+  read it from there, so it is no longer in a tracked plaintext file — but it is still
+  interpolated at eval time, which D2 is what fixes.
+- Net: nothing leaked into history and nothing needed rotating; the remaining exposure is
+  that =clover-secrets.nix= is plaintext on disk behind a single git-crypt key, which D2
+  removes.
+
+** D15 — Boot-time secret mechanism (DECIDED)
+Decided: *ragenix* (agenix-compatible, age-only) — pre-encrypted per-host =.age= files
+with manual =agenix -r= rekeying. No agenix-rekey: it needs the master key during
+evaluation, which breaks keyless builds (§2.4). No hardware master key for now; the
+OnlyKey route is unproven (PIV/FIDO2 caveats in the list below). Values live behind a
+guarded path option (§2.4).
+
+Applies to the boot-time column in §2.1: user password hashes, the wireless PSK, host
+keys.
+
+|---------------------------+-------------------------------------------------------|
+| Option                    | Notes                                                  |
+|---------------------------+-------------------------------------------------------|
+| =sops-nix= (current)       | One file many keys (=global.yaml=); yaml/dotenv/ini/    |
+|                           | json/binary; age + GPG + cloud KMS via env vars;       |
+|                           | =sops.templates= for derived files;                     |
+|                           | =neededForUsers= to decrypt before user creation;       |
+|                           | home-manager module; eval-time cross-check of the       |
+|                           | declaration against the sops file                       |
+| =agenix=                   | age (or SSH→age) only; *one =.age= file per secret* plus |
+|                           | an =agenix-rules.nix= listing recipients; NixOS + HM     |
+|                           | modules. Ordering is already solved: the module sets    |
+|                           | =users.deps = [ "agenixInstall" ]=, so                    |
+|                           | =hashedPasswordFile = config.age.secrets.x.path= works   |
+|                           | with no =neededForUsers= flag — and it has a             |
+|                           | sysusers/=userborn= path (=before systemd-sysusers=).    |
+|                           | No templates, no cloud backends, no GPG                |
+| =ragenix=                  | Rust drop-in for =agenix=: same flake/module interface,  |
+|                           | aliases the =agenix= binary, faster CLI, better arg     |
+|                           | validation, plugins, completions. Flake-only           |
+| =agenix-rekey=             | Extension: keep secrets encrypted to one *master* key  |
+|                           | (YubiKey/FIDO2/TPM/age), auto-rekey per host, host-key |
+|                           | inference (no rules file), secret generators, and       |
+|                           | rekeyed secrets never enter the repo — a leaked host    |
+|                           | key does not open checked-in history. Heaviest setup   |
+| =systemd-creds=            | Built in, no extra tool; credentials provisioned at     |
+| =LoadCredential=           | deploy time. Awkward for user password hashes and for  |
+|                           | many files; no home-manager story                      |
+|---------------------------+-------------------------------------------------------|
+
+The question that decides it: agenix does cover everything in the boot-time column,
+*including* the password-hash ordering that =neededForUsers= exists for in sops-nix.
+What it gives up is one-file-many-keys, =sops.templates=, non-age backends, and the
+eval-time declaration↔file cross-check.
+
+Cost of switching, if we do: =secrets/global.yaml= (3 keys) becomes 3 =.age= files plus
+=agenix-rules.nix=; the =.sops.yaml= age recipients map straight across (same underlying
+SSH keys); =sops.age.sshKeyPaths= becomes =age.identityPaths=; =sops= and =git-crypt= drop
+out of =system/core.nix=.
+
+Caveats found while reviewing ragenix + agenix-rekey:
+
+- *ragenix and agenix-rekey overlap.* agenix-rekey ships its own =agenix= CLI which it
+  says replaces agenix's, and it drives the rekeying itself — so with agenix-rekey in
+  play, ragenix's faster CLI is largely unused and only its module passthrough matters.
+  Pick one: ragenix alone (manual rekeying), or agenix + agenix-rekey.
+- *agenix-rekey vs keyless builds* — see §2.4. This is the one real conflict with the
+  "build without secrets" requirement.
+- *OnlyKey as master key is unverified.* agenix-rekey's recommended hardware route is
+  =age-plugin-yubikey=, which needs a **PIV** applet (it says any PIV token with an
+  ECDSA P-256 key works, not just YubiKeys) — OnlyKey's documented applets are
+  FIDO2/U2F and OpenPGP, and PIV has not been confirmed. The FIDO2 alternative,
+  =age-plugin-fido2-hmac=, is still pre-1.0 and needs the hardware's =hmac-secret=
+  extension (and leaves the identity in RAM once unwrapped). A plain *age identity file*
+  as master key is fully supported and is the safe default until the OnlyKey path is
+  proven.
+
+* 1. Target repo topology
+
+|-----------------------------+----------+------------------------------------------------|
+| Repo                        | Vis.     | Owns                                           |
+|-----------------------------+----------+------------------------------------------------|
+| =nix-config=                 | public   | flake infra, den aspects, personal hosts       |
+|                             |          | (belisarius, cornaith), emacs, desktop,        |
+|                             |          | generic dev tooling, personal secrets *decls*  |
+| =work-config= (new, private) | private  | work user, work hosts/overlays, work git        |
+|                             |          | identities, work browsers, work ECA, work      |
+|                             |          | dev shells, work secret *decls*                |
+| =dotfiles= (this repo)       | public   | retired once the two above cover everything     |
+|-----------------------------+----------+------------------------------------------------|
+
+The seam between the two is still an open decision (D3). Options, cheapest first:
+
+1. *NixOS =extendModules=* — the work repo does:
+   #+begin_src nix
+     nixosConfigurations.belisarius = inputs.nix-config.nixosConfigurations.belisarius.extendModules {
+       modules = [ ./modules/work.nix ];
+     };
+   #+end_src
+   Standard, minimal coupling, works today. Composition happens at the NixOS/HM module
+   level, so it can't reuse den *aspects* by name — it just adds modules on top.
+   ~Lowest risk; recommended for v1.~
+2. *Re-run the dendritic tree* — the work repo imports
+   =import-tree "${inputs.nix-config}/modules"= plus its own =modules/=, so both become
+   one den tree and work aspects can =includes = [ den.aspects.azure ]=. Full aspect
+   reuse, but couples to nix-config's internal layout and means two flake builds of the
+   same module set. Preferred *if* we find we're duplicating a lot.
+3. *Exported library API* — =nix-config= grows =flake.lib.mkHost= / =mkHome=. Cleanest
+   contract, most work; only worth it if option 1 or 2 pinches.
+4. *Profile switch* — work config as an aspect inside =nix-config= selected by host. Fails
+   D1 (work content still in the public repo). Rejected.
+
+* 2. Secrets
+
+** 2.1 What actually needs to be a secret
+
+|------------------------------------+---------------------------------+---------------------|
+| Secret                             | Consumed by                     | Needed at           |
+|------------------------------------+---------------------------------+---------------------|
+| user password hashes (clover, work) | =users.users.*.hashedPasswordFile= | boot / login      |
+| wifi PSK (=wireless-env= = =clover=) | wpa_supplicant                  | boot, pre-login     |
+| host age/ssh host keys              | sops decryption, sshd           | boot                |
+| git identities (name, per-remote /  | =programs.git= =includes=        | user session        |
+| per-folder emails, =github_user=)   |                                 |                     |
+| git credentials                     | =~/.git-credentials=             | user session        |
+| API token (ECA providers)          | =~/.config/eca/config.json=      | user session        |
+| work browser search engines         | firefox profile =work=           | user session        |
+| azure tokens                        | =az= CLI                        | user session (az     |
+|                                    |                                 | mints them itself)  |
+|------------------------------------+---------------------------------+---------------------|
+
+Two hard classes fall out of this: *boot-time* (must exist before anything/s anybody can
+decrypt or log in) and *session-time* (only needed once a user is present).
+
+** 2.2 Assessment of =secretspec=
+
+What it gives us (from its docs):
+
+- =secretspec.toml= committed: declares names, descriptions, =required=, profiles
+  (=development= / =default= / …) and defaults. Replaces the current
+  =secrets/<user>-secrets.nix= *shape* with a declarative, documented manifest.
+- Values live in a provider — the list includes =age= and =sops= (read encrypted files),
+  =systemd-credential= (read-only, fed by systemd), =keyring=, =pass=/=gopass=,
+  =1password=, =bitwarden= (=bw=/=bws=), =protonpass=, =akv= (Azure Key Vault),
+  =infisical=, =vault=, =doppler=, =dotenv=/=file=, =env=, =null=.
+- =secretspec run -- cmd= injects as env; =secretspec get= reads one value;
+  =secretspec check= validates.
+- *Git credential helper* integration — could replace the current
+  =credential.helper= that shells out to =az=.
+- Generation (passwords, tokens, UUIDs, ssh keys, age creds), composed/derived secrets,
+  and an audit log of every access.
+- Ships as a static Rust binary; installable via Nix/devenv.
+
+Where it doesn't fit on its own:
+
+- *Nix evaluation must never see values.* Anything reaching =home.file.text= /
+  =xdg.configFile.text= is copied into the world-readable nix store at build time. So
+  secretspec must be invoked from =home.activation= / systemd units, never at eval.
+  That's a change to how several files are currently produced.
+- *Boot-time secrets* can't come from a keyring or a cloud password manager. Either a
+  key materialised on disk before the services start (=age= provider + a key file, or
+  =sops= provider), or =systemd-credential= provider with the credential delivered via
+  =LoadCredential=. It's workable but hand-rolled; =sops-nix= is the off-the-shelf answer
+  for this half.
+- =users.users.*.hashedPasswordFile= has to exist before =users= activation; that wants
+  a boot-time service either way.
+
+** 2.3 Proposed model (hybrid, migrate incrementally)
+
+|-------------------------+------------------------------------------+--------------------|
+| Class                   | Mechanism                                | Where              |
+|-------------------------+------------------------------------------+--------------------|
+| boot / system secrets    | =ragenix= (=.age= per secret) behind a    | nix-config +       |
+| (password hashes, wifi,  | guarded =secretsPath= — see D15 and §2.4  | work-config        |
+| host keys)               |                                          |                    |
+| user / app secrets       | =secretspec= + =secretspec.toml=, values | per repo, per      |
+| (git identities, tokens) | in an age file outside the repo          | profile            |
+| derived files            | =home.activation= script running         | nix-config aspects |
+| (=~/.authinfo=, ECA cfg) | =secretspec get= at activation           |                    |
+|-------------------------+------------------------------------------+--------------------|
+
+Declarations follow the repo split: =nix-config= declares personal secrets, the private
+repo declares work secrets (its own =secretspec.toml= + =profile = "work"=), so the
+manifest itself never leaks work-shaped names.
+
+Migration steps (small, independently testable):
+
+1. Pick the value backend for personal secrets (keyring locally + synced store; candidates:
+   =pass=, =bws=, =1password=, =akv=). Decide once, document it in =nix-config/docs/=.
+2. Add =secretspec= to the dev shell / system packages; commit a =secretspec.toml= that
+   declares the *personal* secrets from §2.1, with =required = false= initially.
+3. Convert in this order — cheapest and lowest blast radius first:
+   a. =~/.authinfo= (was =home.file.text= from tokens) → activation script.
+   b. ECA config =providers.*.key= → activation script. Phase A moved the key out of the
+      module and into the secrets file, but it is still interpolated at eval time.
+   c. git identities → either =secretspec get= inside a generated =includes= file, or
+      keep in nix and just stop reusing them for anything else.
+   d. wifi PSK → only if we move off sops for boot secrets (leave for last).
+4. Only then decide whether =sops-nix= survives for boot secrets or gets replaced by
+   secretspec's =age=/=systemd-credential= providers.
+5. Drop =git-crypt= entirely (its one remaining job is =secrets/**=, which this replaces).
+
+Open questions for D2: see §9.
+
+** 2.4 Building without secrets, and where the material lives
+
+Requirement: a build must still succeed when no secret is available (CI, fresh clone,
+borrowed machine), falling back to defaults.
+
+What already works: with agenix/sops-nix the Nix config only ever references *paths*
+(=/run/agenix/<name>=, =/run/secrets/<name>=); values are never needed at eval. Only two
+things can still break a keyless build:
+
+1. the encrypted file has to exist as a Nix path (agenix =file=, sops =sopsFile=);
+2. eval-time validation (sops-nix cross-checks declared secrets against the file).
+
+So "no secrets" has to mean "encrypted material absent or optional" — guard the
+declarations, and let consumers fall back at *activation* time:
+
+#+begin_src nix
+  age.secrets.wifi = lib.mkIf secretsAvailable {
+    file = secretsPath + "/wireless.age";
+  };
+#+end_src
+
+*agenix-rekey is the exception, and it conflicts with this requirement*: rekeying happens
+during evaluation, so it needs the master key at build time. It can only be reconciled by
+committing the rekeyed outputs or keeping a warm rekey cache — both of which give back
+part of the property that made it attractive.
+
+|-----------------------------------+---------------+------------------------------------------|
+| Route                             | Keyless build | Notes                                    |
+|-----------------------------------+---------------+------------------------------------------|
+| path option with a default        | yes           | what =wolf.secretsPath= already does;      |
+| (=--arg= / env-driven)             |               | no repo coupling at all                  |
+| private flake input               | no            | pinned by =flake.lock=; an unavailable     |
+|                                   |               | input fails the entire flake             |
+| git submodule                     | yes, if       | uninitialised = empty dir, so              |
+|                                   | guarded       | =builtins.pathExists= can switch it off    |
+| deploy-time only (no repo)        | yes           | nothing in git; needs a deploy step      |
+|-----------------------------------+---------------+------------------------------------------|
+
+Recommendation: keep secrets behind a *path option with a default* so eval never depends
+on them, point that path wherever you like per machine, and gate each =age.secrets.*=
+block on =builtins.pathExists=. That turns the submodule-vs-private-repo choice into a
+per-machine wiring detail instead of a build-time dependency.
+
+* 3. What is already done (=nix-config=)
+
+** 3.1 Infrastructure
+
+|--------------------------------+---------------------------------------------------|
+| Thing                          | Where                                              |
+|--------------------------------+---------------------------------------------------|
+| Dendritic module tree          | =flake.nix= (generated) + =modules/**/*.nix=        |
+| =den= aspects / hosts / users   | =modules/dendritic.nix=, =modules/hosts.nix=        |
+| Flake inputs declared in code  | =modules/dendritic.nix=, =checks.nix=,              |
+| (regenerated by =flake-file=)   | =emacs/core.nix=, =merman.nix=                      |
+| Overlay collection per aspect  | =modules/nixpkgs-overlays.nix=                      |
+| =nh= apps per host/home         | =modules/nh.nix=                                    |
+| Disposable VM                  | =modules/vm.nix=                                    |
+| Pre-commit hook set            | =modules/checks.nix=                                |
+| CI                             | =.github/workflows/test.yml= (ubuntu + macos)        |
+| Docs                           | =README.org=, =docs/architecture.org=,               |
+|                                | =docs/pre-commit.org=, =AGENTS.md=                  |
+|--------------------------------+---------------------------------------------------|
+
+** 3.2 Emacs — the completed bulk
+
+- 49 fragments =dotfiles/emacs/*.el= ↔ 49 modules =modules/emacs/*.nix= (1:1; only
+  =tux.el= is user-scoped, and =core.nix= / =elisp-lint.el= / =reformatter.nix= are
+  infrastructure).
+- =modules/emacs/core.nix= builds one Emacs via =nix-wrapper-modules=, exposed as
+  =packages.<system>.emacs=, as the =programs.emacs.package= default (=lib.mkDefault=),
+  and (additively) as =pkgs.mkEmacsWith= through =overlays.default=. This repo already
+  consumes that overlay.
+- =elisp-lint= pre-commit hook byte-compiles the fragments against that exact build.
+- Per-user extras pattern (=pkgs.mkEmacsWith [ ... ]=) demonstrated in =modules/tux.nix=.
+- =compile-targets= consumed as an external flake input, not vendored.
+- =merman= provides an =mmdc= shim so org mermaid blocks render without Chromium.
+- Style/porting conventions documented in =docs/architecture.org=.
+
+** 3.3 Placeholders to delete as real config lands
+
+- =modules/igloo.nix= (=hello= + =vim=), =modules/tux.nix= (partly reusable: yamlfmt
+  config, =mkEmacsWith= pattern), =modules/hosts.nix= (=tux@igloo=), and the two
+  =# User TODO: REMOVE THIS= blocks in =modules/defaults.nix=.
+
+* 4. Inventory of what is still only here
+
+Sizes: =legacy-modules/= 47 files / ~1.8k lines; =dotfiles/modules/= 26 files / ~1.1k
+lines; =scripts/= 13 scripts / ~320 lines.
+
+** 4.1 Host / system layer (=legacy-modules/hosts=)
+
+|---------------------------------+------------------------------------------------------|
+| Item                            | Content                                              |
+|---------------------------------+------------------------------------------------------|
+| =global/core.nix=               | hostname, libinput, udisks2, fstrim, tz/locale/keymap,|
+|                                 | =mutableUsers=false=, =kernelPackages_latest=,        |
+|                                 | =tmp.cleanOnBoot=, daily GC (7d), =pciutils=,          |
+|                                 | =stateVersion 23.05=, default sops file               |
+| =global/options.nix=            | =wolf.system.physical= / =.kvm= options (appear unused)|
+| =global/security.nix=           | =sops.age.sshKeyPaths= from the host ed25519 key       |
+| =global/physical/desktop.nix=   | =hardware.enableAllFirmware=                           |
+| =global/physical/efi-*.nix=     | systemd-boot, editor off, =canTouchEfiVariables=       |
+| =global/physical/wireless.nix=  | bluetooth, sops =wireless-env=, wpa_supplicant (one     |
+|                                 | network + UK 5 GHz =freq_list=), systemd-resolved      |
+| =global/steam.nix=              | gamescope (rt/adaptive-sync), steam + gamescope        |
+|                                 | session, xone, steam-hardware, mangohud, =gs= alias    |
+| =global/users.nix=              | =clover= (1000) + =work= (1001), sops password files,   |
+|                                 | wheel for first user, groups, fish                     |
+| =belisarius/=                   | AMD laptop: hardware-config (nvme/amdgpu, label-based   |
+|                                 | /, /boot, /home, ext4 discard, powersave governor,     |
+|                                 | microcode, amdgpu kernel params) + graphics 32-bit,    |
+|                                 | =services.lact=, clinfo/mesa-demos/vulkan-tools/       |
+|                                 | amdgpu_top, realtime group + udev + pam limits         |
+| =cornaith/=                     | Intel+NVIDIA laptop: hardware-config (kvm-intel,       |
+|                                 | broadcom, UUID filesystems, nvidia block), graphics,   |
+|                                 | realtime group + pam limits                            |
+| =live/live.nix=                 | installer/live ISO: ags, sops, many videoDrivers,      |
+|                                 | =nvidia.open=false=, intel-vaapi, GPD kernel params    |
+|---------------------------------+------------------------------------------------------|
+
+Also: standalone =homeConfigurations."gary_glover@next.co.uk"= in =dotfiles/flake.nix=
+(currently broken — it imports =./legacy-modules/users/clover=, which does not exist),
+=config.nix= (allowUnfree, =permittedInsecurePackages=, =rocmSupport=, steam override),
+=flake.nix= =nixConfig= cachix substituters, and the two dev shells (=default=,
+=azureDevops=).
+
+** 4.2 User / home-manager layer (=legacy-modules/users/global=)
+
+|-------------------------------------+------------------------------------------------|
+| Item                                | Content                                          |
+|-------------------------------------+------------------------------------------------|
+| =browsers/firefox/=                 | 2 profiles (home/work), prefs composed from      |
+|                                     | =fastfox= / =securefox= / =peskyfox=, custom search |
+|                                     | engines, per-profile work engines from secrets,  |
+|                                     | =firefox-bin= + en-GB pack, custom =configPath=    |
+| =browsers/{chrome,brave}/           | chromium, google-chrome, brave                   |
+| =development/git/=                  | user, =credential.helper= shelling to =az=,        |
+|                                     | per-remote/per-folder =includes=, hooksPath to a   |
+|                                     | generated pre-commit hook, post-clone hook,      |
+|                                     | =~/.git-credentials=, prune settings, aliases      |
+| =editors/emacs/packages.nix=        | see §4.5                                          |
+| =editors/emacs/emacs.nix=           | now only =programs.git.ignores=                    |
+| =languages/{json,python,shell}/     | jq/jqp + =~/.jq= + alias; black config +          |
+|                                     | =sessionPath=; shellcheck                          |
+| =system/{core,fonts,nix,search,xdg}= | age/git-crypt/nix-search-cli/sops/ssh-to-age;     |
+|                                     | fontconfig + 0xproto; HM enable + stateVersion;   |
+|                                     | fd/ripgrep; =emacs-dired= desktop entry            |
+| =terminal/{gum,kitty,shells,starship}= | gum+skate; kitty + shell integration; bash+fish |
+|                                     | + aliases into =~/dotfiles/scripts=; full starship |
+|                                     | config                                            |
+| =tools/kanata/=                     | kanata + =kanata.kbd= + systemd user service       |
+| =tools/ssh/=                        | matchBlocks, ssh-agent, key-generation oneshot    |
+| =window-manager/general-utils/=     | brightnessctl, udiskie + service                  |
+| =window-manager/kanshi/=            | full output/scale/mode table + named profiles     |
+| =window-manager/niri/=              | wl-kbptr pinned override, =niri.configFiles.legacy= |
+|-------------------------------------+------------------------------------------------|
+
+** 4.3 Aspects in =dotfiles/modules= (=flake-aspects= flavour)
+
+Already aspect-shaped, but =flake.aspects.*= rather than =den.aspects.*= — a rewrite,
+not a copy.
+
+|---------------------------+----------------------------------------------------|
+| Aspect                    | Content                                              |
+|---------------------------+----------------------------------------------------|
+| =audio= / =audio/+niri=    | bluetuith, swayosd + niri binds, pipewire NixOS      |
+| =video=                   | obs-studio, shotcut, haruna; webcam udev rules       |
+| =gui=                     | includes audio+video; xserver, ly, physlock          |
+| =core/nix=                | deadnix, manix, nh, nix-index, nix-tree, nixd, nixfmt|
+| =direnv=                  | direnv + nix-direnv, starship toggle, log format     |
+| =docker=                  | docker-language-server                               |
+| =eca=                     | =buildGraalvmNativeImage= of ECA + =config.json=      |
+| =go= / =yaml= / =terraform= | gopls; yq + yaml-language-server; terraform-ls +   |
+|                           | =.terraformrc= plugin cache + activation mkdir       |
+| =guix=                    | guix + NixOS GC service                              |
+| =kubernetes=              | kubectl, helm, k9s, helm-dashboard, =sofka= (custom   |
+|                           | Rust pkg), =includeKubelogin= option                  |
+| =azure=                   | wrapped =azure-cli= (bkt token cache) + extension     |
+|                           | option                                               |
+| =terminal=                | btop, =az-tui= (custom Go pkg), lm_sensors, radeontop |
+| =tiling-window-manager=   | the =niri.configFiles=<name>= option + priority →     |
+|                           | assembled =config.kdl=, wlr-which-key menu, base      |
+|                           | niri config/binds, NixOS niri + displaylink          |
+| =style=                   | stylix (catppuccin-macchiato), fonts, niri colours,  |
+|                           | firefox targets                                      |
+| =environment/+niri=       | niri =environment {}= block                           |
+| =roles/{programming,devops}= | aspect composition by =includes=                   |
+| =project=                 | =programs.git.signing.format = null=                  |
+| =entertainment=           | Xreal One Pro udev rules                             |
+| =hosts/belisarius=        | NixOS composition wiring (den replaces this)         |
+| =editor/default.nix=      | remaining Emacs wiring: =services.emacs= daemon,      |
+|                           | =defaultEditor=, =startWithUserSession="graphical"=   |
+|---------------------------+----------------------------------------------------|
+
+** 4.4 Secrets (as verified in §0)
+
+=.sops.yaml= (4 age recipients: clover, auberon, belisarius, cornaith — no =auberon= host
+directory exists any more), =secrets/global.yaml= (2 password hashes + wireless env),
+=secrets/clover-secrets.nix= (git identities + work firefox engines + 2 API tokens,
+git-crypt protected), =secrets/gary_glover.nix= (symlink to the same file),
+=secrets/work-secrets.nix=, and =scripts/git-crypt-unlock.sh=.
+
+** 4.5 Emacs leftovers
+
+- =legacy-modules/users/global/editors/emacs/local.el= (299 lines): the =gitr-*=
+  bare-repo sync/tracking helpers + Azure CLI/AKS/kube-config commands. *Per-user* config
+  — belongs in a user fragment, not the global aspect.
+- From the old =packages.nix=: aspell + generated =~/.config/emacs/dict.txt=,
+  =~/.authinfo= built from =secrets.auth_tokens=, =pandoc=, =emacs-lsp-booster=,
+  =wl-clipboard=, =wtype=, and a =treesit-grammars.with-all-grammars= symlink at
+  =~/.config/emacs/var/tree-sitter= (arguably obsolete now that fragments declare
+  =with-grammars= — decide explicitly).
+- =programs.git.ignores=.
+- =services.emacs= daemon/desktop integration (see §4.3 =editor/default.nix=).
+
+Packages in the old config with no counterpart in =nix-config= (each needs a
+keep/drop decision — several look superseded by a different approach):
+
+|------------------------------------------+-----------------------------------------|
+| Old package                              | Likely verdict                           |
+|------------------------------------------+-----------------------------------------|
+| =gptel=, =gptel-agent=, =gptel-quick=,    | superseded by =eca.el= — confirm          |
+| =mcp=, =copilot=                          |                                          |
+| =coterm=                                  | superseded by =ghostel.el=                |
+| =transient-compile=                       | superseded by =compile-targets=           |
+| =popper=                                  | possibly superseded by =single-window.el= |
+| =standard-themes=, =rainbow-mode=         | partly superseded by stylix               |
+| =kele=                                    | 22 references in the old =init.el=; may be |
+|                                           | superseded by meow's keypad — confirm     |
+| =emacs-everywhere=                        | 7 references in the old =init.el=         |
+| =rust-ts-mode= (+ rust bits)              | language coverage decision (D8)           |
+| =zig-mode=, =cmake-ts-mode=,               | as above                                  |
+| =dockerfile-ts-mode=, =typescript-ts-mode= |                                          |
+| =wgrep=, =git-timemachine=,                |                                          |
+| =git-auto-commit-mode=, =magit-worktrees=  |                                          |
+| =treesit-fold=, =cape=, =consult-yasnippet=, |                                        |
+| =yasnippet=, =yasnippet-capf=              |                                          |
+| =beframe=, =posframe=, =ob-async=,          |                                          |
+| =org-auto-tangle=, =org-present=,          |                                          |
+| =transducers=, =uuidgen=, =kdl-mode=,       |                                          |
+| =benchmark-init=                           |                                          |
+| =ws-butler=, =eglot-booster=, =kbd-mode=    | their flake inputs here are now unused    |
+|------------------------------------------+-----------------------------------------|
+
+** 4.6 Tooling / scripts / docs
+
+|-------------------------------------+------------------------------------------------|
+| Item                                | Content / note                                  |
+|-------------------------------------+------------------------------------------------|
+| =scripts/=                           | 13 scripts: =nix-flake-{rebuild,rebuild-test,   |
+|                                     | test-build,home-build,home-test-build,check,    |
+|                                     | update,repl,build-livecd}.sh=, =nix-cleanup.sh=, |
+|                                     | =nix-trim-generations.sh=,                      |
+|                                     | =generate_host_age_key.sh=,                     |
+|                                     | =git-crypt-unlock.sh=. Mostly superseded by      |
+|                                     | =nh=, but the fish aliases point at              |
+|                                     | =~/dotfiles/scripts/= — they need rewriting      |
+|                                     | either way (D11)                                |
+| =taskfile.dist.yaml=                 | check / update / nixos-{test,switch,boot} (D11) |
+| =.pre-commit-config.yaml=            | superseded by =nix-config/modules/checks.nix=    |
+| =.editorconfig=, =.yamlfmt=,          | formatting config; keep or drop (D11)           |
+| =.taskrc.yaml=, =.gitattributes=      |                                                |
+| =Dockerfile=                         | empty — drop (D11)                              |
+| untracked scratch                   | =emacs-migration-task.md=,                      |
+|                                     | =nixos-rebuild-fixes.md=,                       |
+|                                     | =emacs-upstream-emacsPackages-bug.md=, =.eca/=   |
+|-------------------------------------+------------------------------------------------|
+
+* 5. Public / private split map (D1 in practice)
+
+|--------------------------------+---------------------------------------------|
+| Stays in =nix-config= (public)   | Moves to =work-config= (private)             |
+|--------------------------------+---------------------------------------------|
+| repo infra, CI, pre-commit,     | work user + passwd/hashed secrets            |
+| docs, emacs aspect system       | work git identities (remotes/folders emails, |
+| all =dotfiles/emacs/*.el=         | =github_user= for the work account)           |
+| hosts belisarius + cornaith     | work firefox profile + engines (ADO,          |
+| steam, gui/audio/video          | ServiceNow) + work browser settings          |
+| niri, kanshi, kanata, stylix    | work ECA config (enterprise provider URL,     |
+| terminal stack, shells, starship| work MCP servers)                            |
+| fonts, xdg, udiskie, brightness | =homeConfigurations."gary_glover@next.co.uk"=  |
+| generic dev tooling: git, ssh,  | =azureDevOps= dev shell (checkov, kubelogin,  |
+| direnv, go, guix, nix, eca pkg, | tflint, terraform-docs …)                    |
+| yaml, json, python, shell       | work API tokens (openai/anthropic/deepseek    |
+| =azure= / =kubernetes= /         | split by intent)                             |
+| =terraform= *aspects* (the tool | work-specific =azure-cli= extension choices +  |
+| wiring, not the settings)       | defaults, cluster/subscription references     |
+| personal secrets *declarations* | work secrets *declarations* (own              |
+|                                | =secretspec.toml= / profile)                   |
+|--------------------------------+---------------------------------------------|
+
+Judgement call needed (D5): =azure=, =kubernetes=, =terraform= are generic tools but
+exclusively work-used here. Keeping the aspects public is harmless as long as no
+identifiers live in them; moving them wholesale is simpler and leaks less. Either way
+*identifiers* (subscription ids, org names, cluster names, extension lists) go private.
+
+* 6. Dead code — drop, don't migrate
+
+- MCP overlays =legacy-modules/overlays/mcp-server-{git,azuredevops}.nix= and their two
+  flake inputs (=modelcontextprotocol-servers=, =azure-devops-mcp=): nothing consumes the
+  packages; =~/.config/eca/config.json= has an empty =mcpServers=.
+- The six Emacs package flake inputs (=transient-compile=, =kbd-mode=,
+  =eglot-booster=, =ws-butler=, =org-menu=, =gptel-quick=) — now unreferenced.
+- =legacy-modules/shared/= (empty — gone). *Not* =secrets/gary_glover.nix=: that symlink is
+  load-bearing. The work standalone home resolves secrets via
+  =secrets/${config.home.username}-secrets.nix=, i.e. through that exact filename, so it
+  can only go once D13 is settled.
+- Historical markdown: =emacs-migration-task.md=, =nixos-rebuild-fixes.md=,
+  =emacs-upstream-emacsPackages-bug.md= — keep only still-actionable items, as Org.
+- Backup/scratch cruft: =#…#=, =*~= throughout, =test/=, =test.{el,nix,org}=,
+  =#flake.nix#=, =#config.nix#=, =kanata.kbd~=, =colorinfo.nix~=, =functions.nix~=,
+  =editor-config-hacks.el~=, =aspect-sharing.org~=, =refactor-copilot.org~=,
+  =theme-generator.org~=, =.envrc~=, and friends.
+- =legacy-modules/users/clover= — referenced by =flake.nix= but absent.
+- =Dockerfile= (empty), =todo.org= entries already resolved.
+
+* 7. Hazard watchlist (each one already cost a failed rebuild here)
+
+1. *Stylix vs =useGlobalPkgs=*: stylix themes per-app via =nixpkgs.overlays=, which
+   home-manager may not touch under =useGlobalPkgs = true= → assertion failure.
+   Workaround used: =stylix.overlays.enable = false= (loses nixos-icons/gtksourceview
+   recolouring). Check what =den= sets before porting =style=.
+2. *Wrapped-Emacs =setup-hook=*: =mkEmacsWith=/=withPackages= output has no
+   =nix-support/setup-hook=, so packages built from that Emacs' package set lose
+   =EMACSLOADPATH= ("Cannot open load file") — hit by stylix's generated
+   =base16-stylix-theme=. Workaround: re-wrap and copy the hook from =pkgs.emacs=.
+   *Will resurface here the moment stylix is added*, because =mkEmacsWith= is the
+   =programs.emacs.package= default.
+3. *Two =azure-cli=s in one =buildEnv=*: wrapped + plain collide on =.pyc= paths. Exactly
+   one, with all four extensions.
+4. *=sofka= needs =dontCargoUseSystemLibs = true=* + =nativeBuildInputs = [ cmake ]=.
+5. *=displaylink=*: vendor zip must be hand-prefetched per version bump.
+6. *aspell*: only =en= still exists upstream (=en-computers=/=en-science= are gone).
+7. Keep the =fourleafclover-nix-config= overlay additive — do not reintroduce an
+   =emacs=-replacing overlay (=emacsPackages= breaks).
+8. Don't carry over the broken =legacy-modules/users/clover= import.
+
+** Still-live follow-ups rescued from the retired handover notes
+
+- *Upstream report*: =nix-wrapper-modules=' emacs wrapper should copy =nix-support/= from
+  the package it wraps (its neovim module already does). Filing that lets hazard 2's
+  =.wrap { drv.postInstall = … }= graft be deleted.
+  → <https://github.com/nix-community/nix-wrapper-modules>
+- *=displaylink=* needs its license-restricted vendor zip prefetched by hand on every
+  version bump:
+  #+begin_src sh
+    nix-prefetch-url --name displaylink-630.zip \
+      https://www.synaptics.com/sites/default/files/exe_files/2026-06/DisplayLink%20USB%20Graphics%20Software%20for%20Ubuntu6.3-EXE.zip
+  #+end_src
+- *=sofka=*: =dontCargoUseSystemLibs = true= is a deliberate opt-out of nixpkgs'
+  =cargoUseSystemLibs= hook — re-check it whenever =sofka= gains a new =-sys= dependency.
+
+* 8. Draft phasing (each phase ends with a decision gate)
+
+Reordered around D1/D2: hygiene and secrets first (cheap, unblocks everything), then
+personal hosts/desktop, then generic tooling, then the private work repo, then Emacs
+finishing, then cutover.
+
+** Phase A — hygiene + secrets groundwork (in =dotfiles=)   [in progress]
+- [X] =modules.org= deleted; =# [[file:…]]= / =ends here= markers stripped from the 24
+      tangled modules and =taskfile.dist.yaml= (D10).
+- [X] DeepSeek key out of =modules/eca.nix= into the git-crypt secrets file
+      (=eca_deepseek_key=), read via =config.home.username=.
+- [X] Dead flake inputs removed (6 Emacs package flakes + 2 MCP), MCP overlays deleted,
+      =legacy-modules/shared/= gone, dead overlay-loading block removed.
+- [X] Broken =(import ./legacy-modules/users/clover)= dropped. This does *not* make the
+      work standalone home work: it now fails later, on =The option `niri' does not
+      exist=, because =legacy-modules/users/global/window-manager/niri/= sets
+      =niri.configFiles= and those options are only declared by the flake-aspects module
+      =modules/tiling-window-manager/default.nix=, which the standalone path never
+      imports. Both breakages pre-date this work; the output is still non-functional and
+      is resolved by D13 (it belongs in =work-config=).
+- [X] The three untracked handover notes: the still-live items (nix-wrapper-modules
+      setup-hook report, displaylink prefetch, sofka re-check) are folded into §7; files
+      deleted.
+- [X] Dead API tokens deleted (=auth_tokens= in =secrets/clover-secrets.nix=); their only
+      consumer, the =~/.authinfo= generator, is gone too. Nothing to rotate.
+- [ ] Fold the three untracked migration .md files into this doc, then delete them.
+- [ ] =secretspec= + =secretspec.toml= skeleton; convert =~/.authinfo= to an activation
+      read.
+- *Decision gate*: D2 mechanism + provider backend; D3 seam; D5 aspect ownership.
+
+** Phase B — =nix-config= core: personal hosts + desktop
+- Secrets groundwork first, proven on a real secret: the =ragenix= input plus the guarded
+  =secretsPath= option from §2.4, then =clover='s password hash and the wireless PSK as
+  the first two =.age= files. Proves the keyless-build path before anything depends on it.
+- Real =den.hosts= (=belisarius=, =cornaith=), users =clover=; kill the =igloo=/=tux=
+  placeholders; port both hardware-configs verbatim.
+- Host-shared aspects: boot/efi, wireless, security, steam, host-core, users
+  (or den batteries where they cover it).
+- =nixpkgs-config= aspect (allowUnfree, insecure packages, rocm, steam override) next to
+  =modules/nixpkgs-overlays.nix=.
+- =niri= first (including the config-assembly design, D7), then kanshi, kanata, stylix
+  (hazards 1 & 2), audio/video/gui, xdg, fonts, terminal stack.
+- *Decision gate* per app: keep as-is, reconfigure, or drop (user expects to change some).
+- *Exit*: full graphical session on =belisarius= from =nix-config= alone.
+
+** Phase C — =nix-config= generic tooling
+- git, ssh, direnv, go, guix, core/nix, eca (package + generic config), yaml,
+  json/python/shell, terminal TUI tools, browsers (personal profile only).
+- Move surviving scripts/taskfile either into =nix-config= as =nh= aliases/pre-commit or
+  drop them (the fish aliases pointing at =~/dotfiles/scripts/= must be rewritten).
+- *Exit*: =nix build= of the custom packages (=sofka=, =az-tui=, =eca=) green.
+
+** Phase D — =work-config= (private) bootstrap
+- Create the private flake consuming =nix-config= (D3 option 1 or 2).
+- Add work user, work git identities, work firefox profile/engines, work ECA config,
+  work dev shell, work secret declarations.
+- =azure=/=kubernetes=/=terraform= land here or stay generic per D5.
+- *Exit*: work machine's =homeConfigurations= builds and applies.
+
+** Phase E — Emacs finishing
+- =local.el= → user fragment via =pkgs.mkEmacsWith= (split genuinely-global bits out).
+- =~/.authinfo=, aspell + =dict.txt=, =emacs-lsp-booster=, =pandoc=, =wl-clipboard=,
+  =wtype=, =programs.git.ignores=, =services.emacs= (=defaultEditor=,
+  =startWithUserSession="graphical"=).
+- Resolve the §4.5 package table (re-add as fragments, or document as dropped).
+- *Exit*: =elisp-lint= green; git sync + AKS cred workflow works.
+
+** Phase F — cutover + archive
+- Run =belisarius= (then =cornaith=) from the new repos for a couple of weeks.
+- Decide which scripts/CI/docs survive; port as Org.
+- Archive =dotfiles= (history retains only git-crypt ciphertext, per §0).
+
+* 9. Decisions matrix
+
+|-----+----------------------------------------+------------------------------------------+--------|
+| ID  | Decision                               | Options / notes                          | Status |
+|-----+----------------------------------------+------------------------------------------+--------|
+| D1  | Work content in a private repo         | separate repo consuming =nix-config=      | DECIDED|
+| D2  | Session-time secrets                   | DECIDED: =secretspec= + =age= provider     | DECIDED|
+|     |                                        | (values in an age file outside any repo)  |        |
+| D0  | Current exposure handling               | key moved to git-crypt store; dead tokens | DONE   |
+|     |                                        | deleted; git-crypt itself stays until D2  |        |
+|     |                                        | fully lands (last user of =secrets/…=)     |        |
+| D3  | How =work-config= consumes =nix-config=   | extendModules / re-run dendritic tree /   | OPEN   |
+|     |                                        | exported lib API                         |        |
+| D4  | Which secret *values* leave the repo    | session-time: all (D2). boot-time: see    | CLOSED |
+|     | first / what stays                     | D15                                      |        |
+| D5  | Ownership of =azure=/=kubernetes= /       | generic aspects public + identifiers      | OPEN   |
+|     | =terraform= aspects                     | private; or all private                  |        |
+| D6  | Host roster                            | belisarius + cornaith only? keep =live=    | OPEN   |
+|     |                                        | ISO? is =auberon= still live?              |        |
+| D7  | niri config assembly                   | priority-ordered snippet collector as a   | OPEN   |
+|     |                                        | den aspect vs one hand-written config.kdl |        |
+| D8  | Language mode coverage                 | which of rust/zig/ts/cmake/dockerfile     | OPEN   |
+|     |                                        | modes are actually wanted                 |        |
+| D9  | AI tooling                            | =eca= only, or keep =gptel*= too          | OPEN   |
+| D10 | =modules.org= tangle workflow           | abandoned; org deleted, generated markers | DECIDED|
+|     |                                        | stripped, files are plain .nix now       |        |
+| D11 | Scripts / taskfile / dev shells        | port, replace with =nh=+pre-commit, or    | OPEN   |
+|     |                                        | drop                                     |        |
+| D12 | State versions                         | bump to 25.11 now vs at cutover          | OPEN   |
+| D13 | Keep =homeConfigurations= standalone     | as =den.homes= / fold into =cornaith= /    | OPEN   |
+|     | work home                              | drop                                     |        |
+| D14 | =wolf.system.*= options                 | drop if unused                           | OPEN   |
+| D15 | Boot-time secret mechanism             | DECIDED: =ragenix= alone (no            | DECIDED|
+|     |                                        | agenix-rekey — needs the key at build)  |        |
+|-----+----------------------------------------+------------------------------------------+--------|
+
+* 10. How this inventory was produced
+
+Read every =.nix= under =dotfiles/legacy-modules= and =dotfiles/modules= plus
+=flake.nix=, =config.nix=, =.sops.yaml=, =.gitattributes=, =secrets/*= (key names and
+encryption state only), =scripts/*=, =taskfile.dist.yaml= and the =modules.org= outline;
+read every module under =.git_main/modules=, =flake.nix=, =AGENTS.md=, =README.org= and
+=docs/*=; diffed the pre-migration Emacs package list (=git show 49ca99b^=) against the
+packages actually declared in =modules/emacs/*.nix=; grepped for dead flake inputs and
+unused overlays; and checked git history for plaintext secret blobs (=git cat-file= on
+each historical revision).

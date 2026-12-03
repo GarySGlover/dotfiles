@@ -7,8 +7,10 @@ Living document. Deliberately kept in =dotfiles= (the repo being retired) and *n
 =nix-config=: it contains work-shaped context that must not enter the public repo's
 history.
 
-Current state: Phase A is done and committed. Decisions D0, D1, D2, D10 and D15 are
-settled; D3–D9 and D11–D14 are open. Nothing has been changed in =nix-config= yet.
+Current state: Phase A is done and committed in =dotfiles=. D0, D1, D2, D10 and D15 are
+settled; D3–D9 and D11–D14 are open. =nix-config= work has *started* — the boot-time
+secrets layer is staged in the =migrate-dotfiles= worktree but not committed, and it
+currently fails to evaluate on purpose (mid-refactor; see below).
 
 * Where to start (session handoff)
 
@@ -16,17 +18,28 @@ This assumes nothing but this document has been read.
 
 - *Source repo*: =~/dotfiles=, branch =den_migration=, clean. HEAD is this document's last
   commit; the five Phase A commits are listed in §10.
-- *Target repo*: =~/src/fourleafclover--nix-config__home__code=. =main= is at =f30dca7=
-  and must stay clean. Migration work happens in the worktree
-  =…/.git_dotfiles-migration= on branch =migrate-dotfiles= — already created, currently
-  identical to =main=.
-- *Next task*: in that worktree, add the =ragenix= input plus the guarded =secretsPath=
-  option (D15, §2.4), then prove a *keyless* =nix flake check --no-build= passes with no
-  secrets present at all. Only after that add the first two =.age= files (=[clover='s
-  password hash, the wireless PSK) and re-check.
-- *Settle first*: whether =builtins.pathExists= on a path outside the flake evaluates
-  cleanly in pure mode. If yes, the guard lives in the module; if not, the path has to be
-  fed in as a module argument.
+- *Target repo*: =~/src/fourleafclover--nix-config__home__code= — bare, and note that
+  earlier revisions of this document wrote that path with a trailing =`=`=, which does not
+  exist. =main= is at =f30dca7= and must stay clean. Migration work happens in the
+  worktree =…/.git_dotfiles-migration= on branch =migrate-dotfiles=. Three other worktrees
+  (=.git_main=, =…-import=, =…-port=) share the same git dir; leave them alone.
+- *State on disk now*: six files staged in that worktree, nothing committed. New:
+  =modules/secrets/{ragenix,fallback,secrets-tux-password}.nix=. Modified:
+  =modules/igloo.nix=, =modules/vm.nix=, =AGENTS.md= (a new =## Comments= section). See
+  §10 for the per-file table. =flake.nix=/=flake.lock= are *unchanged* — =nix run
+  .#write-flake= aborted before writing (chicken-and-egg, §12).
+- *It currently fails, deliberately*: =nix flake check --no-build= dies with
+  #+begin_src text
+    error: attribute 'secrets-tux-password' missing
+    at …modules/igloo.nix:7:7
+  #+end_src
+  because =den.aspects.igloo.includes= names that aspect while the file of that name only
+  *contributes* to the two implementation aspects. Resolving it is decision §2.5.
+- *Next task*: pick one of the two options in §2.5 (per-secret scoping), fix the aspect so
+  eval is green again, then run =nix run .#write-flake= to pull in the =ragenix= input,
+  then re-check keyless, then add the real =.age= files.
+- *Working preferences*, recorded in the target repo rather than here: comments stay
+  minimal (=AGENTS.md= → =## Comments=); human-facing docs are Org.
 - *Never*: commit to =nix-config= =main=, or put this document (or any work detail) into
   its history.
 
@@ -150,6 +163,12 @@ Caveats found while reviewing ragenix + agenix-rekey:
   extension (and leaves the identity in RAM once unwrapped). A plain *age identity file*
   as master key is fully supported and is the safe default until the OnlyKey path is
   proven.
+
+*D15 amendment (session 2)*: the "guarded =secretsPath=" half is dropped. Ciphertext is
+committed in-repo (=secrets/<name>.age=) and referenced directly; the keyless story is
+carried by two implementation aspects (real = ragenix, fallback = dev defaults) selected
+per host by aspect inclusion. No =builtins.pathExists=, no =secretsPath= option, no
+=enable= flag. Measurements and the framework reasons are in §2.4, §2.5 and §12.
 
 * 1. Target repo topology
 
@@ -280,49 +299,111 @@ Migration steps (small, independently testable):
 
 Open questions for D2: see §9.
 
-** 2.4 Building without secrets, and where the material lives
+** 2.4 Building without secrets — what was measured
 
 Requirement: a build must still succeed when no secret is available (CI, fresh clone,
 borrowed machine), falling back to defaults.
 
-What already works: with =ragenix= (D15) or sops-nix the Nix config only ever references
-*paths* (=/run/agenix/<name>=, =/run/secrets/<name>=); values are never needed at eval.
-Only two things can still break a keyless build:
+*Everything below was measured, not reasoned* (Nix 2.35.6, =pure-eval = true=; fixtures and
+commands in §13). Three results replace what this section used to guess at:
 
-1. the encrypted file has to exist as a Nix path (ragenix =file=, sops =sopsFile=);
-2. eval-time validation — sops-nix cross-checks declared secrets against the file.
-   =ragenix= has no such step, so choosing it removes this failure mode entirely.
+1. *A keyless build never needed a guard.* With ragenix and a committed =.age= file,
+   =nix eval …system.build.toplevel.drvPath=, =nix flake check --no-build= and =nix build
+   --dry-run= all succeed with =age.identityPaths = [ "/nonexistent/key" ]= and no key on
+   disk. Decryption lives only in the =agenixInstall= activation snippet, so the store only
+   ever receives *ciphertext* (=config.age.secrets.<n>.file= resolves to a
+   =/nix/store/…-source/secrets/x.age= path).
+2. *=builtins.pathExists= cannot express "secrets available"*, in any of the three shapes
+   that were proposed:
+   - a path *outside* the flake → =false= in pure eval (silently; older Nix hard-errors
+     instead) and =true= only under =--impure=;
+   - a *git submodule* inside the flake → the gitlink always materialises as an *empty
+     directory*, so =pathExists= on it is a constant =true= while =pathExists= on a file
+     inside it is a constant =false= — initialised, deinitialised, or fresh-cloned, and
+     under =--impure= too. The flake source hash is identical in all three states;
+   - a *gitignored* directory present in the working tree → =false= in both modes, because
+     the source copy filters by =.gitignore=.
+3. *Only two things can actually break eval*, and neither is fixed by a guard: missing
+   ciphertext (=error: Path 'secrets/x.age' does not exist in Git repository=) and
+   =age.identityPaths = []= (=Failed assertions: age.identityPaths must be set, for example
+   by enabling openssh=). Both are avoidable by construction.
 
-So "no secrets" has to mean "encrypted material absent or optional" — guard the
-declarations, and let consumers fall back at *activation* time:
-
-#+begin_src nix
-  age.secrets.wifi = lib.mkIf secretsAvailable {
-    file = secretsPath + "/wireless.age";
-  };
-#+end_src
-
-*agenix-rekey is the exception, and it conflicts with this requirement*: rekeying happens
-during evaluation, so it needs the master key at build time. It can only be reconciled by
-committing the rekeyed outputs or keeping a warm rekey cache — both of which give back
-part of the property that made it attractive.
+So the guard machinery is *deleted*: commit the ciphertext, reference it directly. Where
+the material lives is a repo-layout choice, not a build-time dependency:
 
 |-----------------------------------+---------------+------------------------------------------|
-| Route                             | Keyless build | Notes                                    |
+| Route                             | Keyless build | Measured result                          |
 |-----------------------------------+---------------+------------------------------------------|
-| path option with a default        | yes           | what =wolf.secretsPath= already does;      |
-| (=--arg= / env-driven)             |               | no repo coupling at all                  |
+| ciphertext committed in-repo      | yes           | works, no guard needed; store holds it   |
 | private flake input               | no            | pinned by =flake.lock=; an unavailable     |
-|                                   |               | input fails the entire flake             |
-| git submodule                     | yes, if       | uninitialised = empty dir, so              |
-|                                   | guarded       | =builtins.pathExists= can switch it off    |
+|                                   |               | input fails the whole flake              |
+| git submodule                     | no            | content never reaches eval at all (§13);  |
+|                                   |               | the entry is always an empty directory   |
+| path option with a default        | only          | =--impure= only: pure eval cannot see     |
+|                                   | under         | outside-flake paths, so the value must be |
+|                                   | =--impure=     | a store path regardless                  |
 | deploy-time only (no repo)        | yes           | nothing in git; needs a deploy step      |
 |-----------------------------------+---------------+------------------------------------------|
 
-Recommendation: keep secrets behind a *path option with a default* so eval never depends
-on them, point that path wherever you like per machine, and gate each =age.secrets.*=
-block on =builtins.pathExists=. That turns the submodule-vs-private-repo choice into a
-per-machine wiring detail instead of a build-time dependency.
+*What "fall back to defaults" therefore means in practice*: not "build without the
+material" but "activate without the key". NixOS activation traps each snippet
+(=trap "_status=1 _localstatus=$?" ERR= … =exit $_status=), so a failing =agenixInstall=
+prints =Activation script snippet 'agenixInstall' failed (1)=, the remaining snippets still
+run, =/run/current-system= still moves, and =switch= exits non-zero. The machine boots with
+=/run/agenix/*= absent; a =mutableUsers = false= host without a decrypted hash keeps its
+old password. That is the degradation worth designing for, and it needs no eval-time
+knowledge of keys.
+
+*agenix-rekey stays excluded*, for the same reason as before: it rekeys during evaluation,
+so it needs the master key at build time. That is now the *only* mechanism ruled out on
+keyless grounds.
+
+** 2.5 den architecture for boot-time secrets (in progress)
+
+The target repo is a den dendritic flake that uses *no* custom =options=, no =lib.mkIf= and
+no =mkForce= — gating is structural, by which aspects a host includes. So the secrets layer
+is aspects, not an =enable= flag.
+
+Staged in the worktree (uncommitted):
+
+- =den.aspects.secrets-ragenix= :: the real implementation — declares the =ragenix= flake
+  input, imports =ragenix.nixosModules.default=, sets =age.identityPaths=.
+  (=modules/secrets/ragenix.nix=)
+- =den.aspects.secrets-fallback= :: the development implementation — no decryption, and it
+  emits a =warnings= entry so it can never be silently active.
+  (=modules/secrets/fallback.nix=)
+- *one aspect per secret*, owning both implementations plus the consumer wiring, so a
+  secret's whole story sits in one file (=modules/secrets/secrets-tux-password.nix= today).
+- *the host picks the implementation*: =den.aspects.igloo.includes= names
+  =secrets-ragenix=; because =igloo= doubles as the VM, =modules/vm.nix= flips it with
+  =den.aspects.igloo.excludes = [ den.aspects.secrets-ragenix ]= plus
+  =includes = [ den.aspects.secrets-fallback ]=. den's aspect-level =excludes= are
+  authoritative over a parent's =includes=, which is exactly the statement "this subtree
+  cannot decrypt" (§12).
+
+*Open question for next session — per-secret scoping.* As staged, each per-secret file
+*contributes* to the two implementation aspects, so every host that includes
+=secrets-ragenix= declares *every* secret in the repo; each secret would then have to be
+encrypted to every host or activation would spam failures. Two candidates:
+
+1. *Value surface* (leaning this way). =den.aspects.secrets= declares
+   =wolf.secrets.{names,dev,file}= in the =nixos= class. A per-secret aspect becomes
+   implementation-agnostic: it declares its name and dev default and consumes
+   =config.wolf.secrets.file.<name>=. The implementations fill =file= — =secrets-ragenix=
+   from =secrets/<name>.age= by convention, =secrets-fallback= from =wolf.secrets.dev=.
+   Per-secret aspects then scope per host, and each consumer is written once. Cost: the
+   repo's first custom =options= namespace (precedent exists in the old config's
+   =wolf.*= options). Verified: =hashedPasswordFile= is =types.nullOr types.str= in the
+   pinned nixpkgs, and =types.path= accepts both absolute strings and derivations, so one
+   path-valued option can carry either implementation.
+2. *Conditional includes.* =den.lib.policy.when (ctx: ctx.hasAspect …)= or
+   =den.lib.aspects.fx.includes.includeIf=. den ships and regression-tests exactly this
+   shape — =templates/ci/…/fx-includeIf.nix= is a sops-vs-age provider switch — and it
+   adds no new options. But den's own docs warn that =includes= must not depend on
+   =hasAspect= (a back-edge with no fixed point), so this needs a cycle test before it is
+   trusted.
+
+Neither is settled; §12 records the framework details that decide it.
 
 * 3. What is already done (=nix-config=)
 
@@ -671,9 +752,10 @@ finishing, then cutover.
   D5 aspect ownership — both still open and both block Phase D.
 
 ** Phase B — =nix-config= core: personal hosts + desktop
-- Secrets groundwork first, proven on a real secret: the =ragenix= input plus the guarded
-  =secretsPath= option from §2.4, then =clover='s password hash and the wireless PSK as
-  the first two =.age= files. Proves the keyless-build path before anything depends on it.
+- Secrets layer: the two implementation aspects from §2.5 are already staged; settle the
+  per-secret scoping question, then add =clover='s password hash and the wireless PSK as
+  the first two real =.age= files. The keyless-build guarantee is already proven (§2.4), so
+  this is now about the per-host story, not build plumbing.
 - Real =den.hosts= (=belisarius=, =cornaith=), users =clover=; kill the =igloo=/=tux=
   placeholders; port both hardware-configs verbatim.
 - Host-shared aspects: boot/efi, wireless, security, steam, host-core, users
@@ -745,7 +827,9 @@ finishing, then cutover.
 |     | work home                              | drop                                     |        |
 | D14 | =wolf.system.*= options                 | drop if unused                           | OPEN   |
 | D15 | Boot-time secret mechanism             | DECIDED: =ragenix= alone (no            | DECIDED|
-|     |                                        | agenix-rekey — needs the key at build)  |        |
+|     |                                        | agenix-rekey — needs the key at build). |        |
+|     |                                        | Ciphertext committed; impl chosen per   |        |
+|     |                                        | host by aspect (§2.4/§2.5)              |        |
 |-----+----------------------------------------+------------------------------------------+--------|
 
 * 10. Progress log
@@ -769,7 +853,37 @@ the tree was clean and verified at every point.
 Also done outside =dotfiles=:
 
 - =nix-config= worktree =…/.git_dotfiles-migration= created on branch
-  =migrate-dotfiles= from =main@f30dca7=. It is untouched so far.
+  =migrate-dotfiles= from =main@f30dca7=.
+
+** Session 2 — staged in =nix-config=, nothing committed
+
+=migrate-dotfiles= is still at =f30dca7= plus a staged index; =flake.nix=/=flake.lock= are
+untouched. The tree does *not* evaluate right now (see the handoff at the top of this
+document).
+
+|------+---------------------------------------------+------------------------------------------|
+| Step | File                                        | What                                     |
+|------+---------------------------------------------+------------------------------------------|
+| S1   | =AGENTS.md=                                   | New =## Comments= section (minimal         |
+|      |                                             | comments preference)                     |
+| S2   | =modules/secrets/ragenix.nix=                  | New: =den.aspects.secrets-ragenix=;         |
+|      |                                             | =ragenix= flake input, nixos module import, |
+|      |                                             | =age.identityPaths=                        |
+| S3   | =modules/secrets/fallback.nix=                 | New: =den.aspects.secrets-fallback= with a |
+|      |                                             | =warnings= entry                          |
+| S4   | =modules/secrets/secrets-tux-password.nix=     | New: both implementations of one secret   |
+|      |                                             | plus its consumer wiring                 |
+| S5   | =modules/igloo.nix=                            | Host includes =secrets-ragenix= + the       |
+|      |                                             | secret aspect                            |
+| S6   | =modules/vm.nix=                               | Excludes =secrets-ragenix=, includes the   |
+|      |                                             | fallback (igloo is the VM)               |
+|------+---------------------------------------------+------------------------------------------|
+
+Verification state: the baseline =nix flake check --no-build= was *green* before any change
+(§13 lists the commands). After S1–S6 it fails with the =attribute
+'secrets-tux-password' missing= error quoted in the handoff. Nothing else was run:
+=nix run .#write-flake= aborted on that same eval error, which is why =flake.lock= still
+has no =ragenix= entry. No commit, no build, no =rebuild.
 
 Verification used for A1–A5: every changed =.nix= parses; =taskfile.dist.yaml= still
 valid YAML; =nix build --dry-run .#nixosConfigurations.belisarius.config.system.build.toplevel=
@@ -789,3 +903,167 @@ read every module under =.git_main/modules=, =flake.nix=, =AGENTS.md=, =README.o
 packages actually declared in =modules/emacs/*.nix=; grepped for dead flake inputs and
 unused overlays; and checked git history for plaintext secret blobs (=git cat-file= on
 each historical revision).
+
+* 12. den framework notes (for reuse in later phases)
+
+=den= is =github:denful/den=, pinned in =nix-config= =flake.lock= at
+=12b2146708a7bc96f26604ae6dd4fd1d0c0d4691=. Everything below comes from that tree (docs at
+=docs/src/content/docs/**=, implementation under =nix/= and =modules/=) and/or from
+evaluating this flake. Read the source with:
+
+#+begin_src sh
+  nix eval --raw --impure --expr '(builtins.getFlake "github:denful/den/<rev>").outPath'
+#+end_src
+
+** Vocabulary that exists at this rev
+
+- *Aspect* keys: =name=, =description=, =meta=, =includes=, =excludes=, =admits=,
+  =policyEnforcement=, =policies=, =provides= (alias =_=), =classes=, plus freeform class
+  keys (=nixos=, =darwin=, =homeManager=, =os=, =user=, =packages=, =legacyPackages=, …).
+- *Classes* are a registry, not a fixed list: =nixos= and =darwin= come from den; =os=
+  forwards to whichever applies; =homeManager=, =hjem=, =maid=, =wsl= and the flake outputs
+  register themselves.
+- *Entities*: =host=, =user=, =home=, =fleet=, plus routing kinds =flake=,
+  =flake-system=, =flake-parts=, =default=. =den.schema.user.parent = "host"= and
+  =den.schema.home.parent = "host"=.
+
+** Hosts and users (how this repo is already wired)
+
+- =den.hosts.<system>.<name>= takes =hostName=, =system=, =class=, =aspect= (raw, no
+  merging), =users=, =instantiate=, =intoAttr=, =mainModule=, the =den.schema.conf=
+  =includes=/=excludes=, =collisionPolicy=, and arbitrary freeform attributes.
+- There is *no* =aspects = [ … ]= and no =classes = [ … ]= key. Host→aspect and
+  user→aspect are *name conventions*: host =igloo= is configured by =den.aspects.igloo=,
+  user =tux= by =den.aspects.tux=. A user on one host only gets
+  =den.aspects."<user>@<host>"= composed in front of =den.aspects.<user>= — both apply,
+  most specific first.
+- =den.hosts.<h>.aspect = <aspect>= *replaces* the host aspect outright (=types.raw=).
+  Real, but no doc example uses it; treat as an escape hatch.
+- =den.hosts.<h>.{includes,excludes}= are instance-level ("for this instance only") and
+  the most specific override site.
+- Per-host typed settings: =den.reservedKeys = [ "settings" ]= + =lib.mkOption= inside an
+  aspect + =den.hosts.<h>.settings.…=. Priority: aspect default < =mkDefault= < plain host
+  value < =mkForce= (=guides/aspect-settings.mdx=).
+
+** =provides= is not capability resolution (the big trap)
+
+- =den.aspects.<a>.provides.<b>= ≡ =den.aspects.<a>.<b>= ≡ =<a>._.<b>= — a legacy *nesting
+  alias*. Declaring a child applies nothing; it still has to be included.
+- Delivery semantics exist only for the cross-entity keys: =to-users=, =to-hosts=,
+  =<host-name>=, =<user-name>=. Every other key is just a nested aspect.
+- =den.provides.*= is an *alias of =den.batteries.*= (as is =den._=), unrelated to aspect
+  =provides=.
+- Consequence: "aspect A hands values to whatever includes it" is *not* a den primitive.
+  The available tools are constraints, conditional includes, or the module system's own
+  option merge.
+
+** Structural selection vs conditional selection
+
+- =meta.handleWith = den.lib.aspects.fx.constraints.{exclude,substitute,filterBy} …=:
+  subtree-scoped, resolved unconditionally, =.global= variant fleet-wide.
+  =substitute ref replacement= tombstones =ref= and resolves =replacement= in its place.
+  den's own example (=templates/example/…/hasAspect-examples.nix=) is a *secrets provider*
+  switch (agenix-rekey vs sops-nix) written exactly this way.
+- =den.lib.policy.when predicate aspect= and
+  =den.lib.aspects.fx.includes.includeIf predicate aspects=: conditional inclusion, claimed
+  cycle-safe; the shipped regression test =templates/ci/…/fx-includeIf.nix= is a
+  sops-vs-age fallback switch.
+- den's docs warn against letting an aspect's =includes= depend on =hasAspect= — the tree
+  depends on every =includes=, so that is a back-edge.
+- =lib.mkIf= inside =includes= is *not* supported and fails silently (it type-checks as an
+  aspect and contributes nothing).
+- =excludes= are authoritative: a parent's =includes= cannot override them. On a host's own
+  aspect they apply to all of that host's content.
+
+** Policies (not what the name suggests)
+
+- =den.policies.<n> = ctx: [ effects ]=, activated only by naming them in =includes=
+  (=den.schema.<kind>.includes=, an aspect's =includes=, or =den.default.includes=).
+- Effects are exactly: =resolve=, =include=, =exclude=, =provide=, =route=, =instantiate=,
+  =spawn=, =pipe= (+ documented variants).
+- There is *no* requires, no mutual exclusion, no conflict detection. "Exactly one of A or
+  B" is =excludes= plus an =assertion=/=throw= in a policy, not a den feature.
+
+** Recently changed — older material online is wrong
+
+- =den.ctx= is *deprecated*: a shim forwarding to =den.schema.<kind>.includes=. Anything
+  describing =den.ctx.nixos= / =den.ctx.home= as per-class aspects is the previous API.
+  =den.stages= is removed and throws.
+- *User→host content is mid-migration (#694)*. A user aspect's =nixos= output *does* reach
+  the host today (verified: =den.aspects.tux.nixos= sets =boot.loader.grub.enable = false=
+  and it lands in =nixosConfigurations.igloo=), but den prints a migration warning naming
+  =den.schema.host.includes = [ den.batteries.user-aspects ]=, or
+  =den.batteries.mutual-provider= for =provides.to-hosts=, or
+  =den.migrations.user-host-content.acknowledged = true=. Do not add *new* user→host
+  config before deciding this.
+- =provides.to-hosts= is *inert* here: it needs =den.batteries.mutual-provider=, and
+  nothing includes it. =modules/tux.nix= sets it with an empty body, so it is latent.
+- Batteries at this rev (16): =define-user=, =hostname=, =primary-user=, =user-shell=,
+  =tty-autologin=, =vm-autologin=, =host-aspects=, =user-aspects=, =mutual-provider=,
+  =forward=, =import-tree=, =flake-scope=, =inputs'=, =self'=, =unfree=, =insecure=.
+  *No secrets or host-key battery* — the layers in §2.3/§2.5 are net-new.
+
+** Repo conventions that constrain new modules
+
+- Every =.nix= under =modules/= is auto-imported; there is no entrypoint. Inputs are
+  declared where used via =flake-file.inputs=, and =flake.nix= +
+  =.pre-commit-config.yaml= are *generated*.
+- Before this work the repo had *zero* =options.=, =mkIf=, =mkForce= and two
+  =lib.mkDefault= — so adding the first option namespace is a visible architectural step.
+- nixfmt (RFC style), Org docs, =AGENTS.md= for agent-facing conventions.
+
+** Operational gotchas, learned the hard way
+
+- Nix evaluates the *git index*: new files need =git add= before any nix command, and a
+  path literal to an untracked file fails with "does not exist in Git repository".
+- =den.aspects.<x>= must exist as an attribute before anything can name it in =includes=.
+  The current handoff failure is exactly that.
+- =nix run .#write-flake= needs the whole flake to evaluate, so a module that fails to
+  evaluate also blocks =flake.lock= from gaining the new input. Order: declare
+  =flake-file.inputs=, keep eval green, *then* regenerate.
+- A flake input rejects =submodules = true= as an attribute; submodules are a URL query
+  param (=…?submodules=1=).
+
+* 13. Verification recipes (secrets, keyless builds, =pathExists=)
+
+Both fixtures lived under =/tmp= and will not survive a reboot; the shapes are here so they
+can be rebuilt.
+
+** Keyless ragenix build (evidence for §2.4)
+
+=flake.nix= with =nixpkgs= + =ragenix= inputs, and a =nixosConfigurations.dummy= that
+imports =ragenix.nixosModules.default=, sets
+=age.identityPaths = [ "/nonexistent/host_ed25519_key" ]= and =age.secrets.x.file =
+./secrets/x.age=, with ciphertext made by
+=printf 'v' | age -r <recipient> -o secrets/x.age=.
+
+|---------------------------------------------+---------------------------------------------|
+| Command                                     | Result that mattered                        |
+|---------------------------------------------+---------------------------------------------|
+| =nix eval --raw .#…toplevel.drvPath=          | drvPath returned, no key needed             |
+| =nix flake check --no-build=                  | =all checks passed!=, exit 0                  |
+| =nix build --dry-run .#…toplevel=             | exit 0, full closure, nothing key-shaped    |
+| =nix eval .#…config.age.secrets.x.file=        | =/nix/store/…-source/secrets/x.age=           |
+| =nix eval .#…activationScripts.users.deps=     | =["agenixInstall"]= (ordering solved)         |
+| =age --decrypt= with no identities           | exit 1, "identities are required"           |
+|---------------------------------------------+---------------------------------------------|
+
+Negative cases: absent ciphertext → =Path … does not exist in Git repository=;
+=age.identityPaths = []= → =Failed assertions: age.identityPaths must be set=.
+
+** =pathExists= / submodule probe (evidence for the §2.4 table)
+
+A "secrets" repo added as a submodule to a parent flake whose =flake.nix= exposes
+=builtins.pathExists ./secrets= and =builtins.pathExists (./secrets + "/wifi.age")=.
+All three states (deinit'd, after =update --init=, fresh clone without
+=--recurse-submodules=) and both eval modes gave the same answers: directory = =true=;
+file inside = =false=; =readDir= = ={}=; identical flake source hash. =--impure= changed
+nothing. A gitignored directory present in the worktree = =false= in both modes. An
+absolute path outside the flake = =false= pure, =true= =--impure=.
+
+** Activation semantics (read from source, not guessed)
+
+Pinned nixpkgs, =nixos/modules/system/activation/activation-script.nix=: each snippet is
+wrapped in =_localstatus=0= / =trap "_status=1 _localstatus=$?" ERR= / a
+"Activation script snippet '%s' failed" report, and the script ends with =exit $_status=.
+That is why a failed =agenixInstall= does not abort the rest of activation (§2.4).

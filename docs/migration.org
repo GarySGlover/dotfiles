@@ -7,8 +7,28 @@ Living document. Deliberately kept in =dotfiles= (the repo being retired) and *n
 =nix-config=: it contains work-shaped context that must not enter the public repo's
 history.
 
-Sections 1–2 are decisions in progress. Sections 3–5 are the verified inventory.
-Sections 6–9 are the plan and the decisions matrix still to be worked through.
+Current state: Phase A is done and committed. Decisions D0, D1, D2, D10 and D15 are
+settled; D3–D9 and D11–D14 are open. Nothing has been changed in =nix-config= yet.
+
+* Where to start (session handoff)
+
+This assumes nothing but this document has been read.
+
+- *Source repo*: =~/dotfiles=, branch =den_migration=, clean. HEAD is this document's last
+  commit; the five Phase A commits are listed in §10.
+- *Target repo*: =~/src/fourleafclover--nix-config__home__code=. =main= is at =f30dca7=
+  and must stay clean. Migration work happens in the worktree
+  =…/.git_dotfiles-migration= on branch =migrate-dotfiles= — already created, currently
+  identical to =main=.
+- *Next task*: in that worktree, add the =ragenix= input plus the guarded =secretsPath=
+  option (D15, §2.4), then prove a *keyless* =nix flake check --no-build= passes with no
+  secrets present at all. Only after that add the first two =.age= files (=[clover='s
+  password hash, the wireless PSK) and re-check.
+- *Settle first*: whether =builtins.pathExists= on a path outside the flake evaluates
+  cleanly in pure mode. If yes, the guard lives in the module; if not, the path has to be
+  fed in as a module argument.
+- *Never*: commit to =nix-config= =main=, or put this document (or any work detail) into
+  its history.
 
 * 0. Decisions taken so far
 
@@ -46,10 +66,10 @@ Facts, so the plan doesn't over- or under-react:
 - =secrets/**= is git-crypt encrypted (see =.gitattributes=: =secrets/** filter=git-crypt=).
   Verified every historical blob of =secrets/clover-secrets.nix= starts with the
   =\0GITCRYPT\0= header, i.e. *no plaintext token has ever been committed*.
-- Those files are, however, plaintext in this working tree: =clover-secrets.nix= holds
-  two API tokens (=api.openai.com=, =api.anthropic.com=) plus all git identities and the
-  work Firefox engines; =global.yaml= is sops-encrypted but =clover-secrets.nix= is only
-  git-crypt protected.
+- Those files are plaintext in the working tree: =clover-secrets.nix= holds the git
+  identities, the work Firefox engines and (since Phase A) the ECA provider key;
+  =global.yaml= is sops-encrypted but =clover-secrets.nix= is only git-crypt protected.
+  Until Phase A it also held two API tokens — see the next bullet.
 - Both of those API tokens were *dead*: their only consumer was =~/.authinfo=
   (generated in =editors/emacs/packages.nix= for =auth-source= to feed gptel), and
   =nix-config= has no =auth-source= users at all — AI access is =eca= with its own
@@ -241,20 +261,22 @@ manifest itself never leaks work-shaped names.
 
 Migration steps (small, independently testable):
 
-1. Pick the value backend for personal secrets (keyring locally + synced store; candidates:
-   =pass=, =bws=, =1password=, =akv=). Decide once, document it in =nix-config/docs/=.
+1. ~~Pick the value backend.~~ Decided (D2): the =age= provider. The trust anchor is the
+   existing age identity, so there is no new key to distribute.
 2. Add =secretspec= to the dev shell / system packages; commit a =secretspec.toml= that
    declares the *personal* secrets from §2.1, with =required = false= initially.
 3. Convert in this order — cheapest and lowest blast radius first:
-   a. =~/.authinfo= (was =home.file.text= from tokens) → activation script.
+   a. ~~=~/.authinfo=~~ — no longer needed. The generator was deleted in Phase A and
+      nothing consumes authinfo any more, so there is nothing to convert.
    b. ECA config =providers.*.key= → activation script. Phase A moved the key out of the
       module and into the secrets file, but it is still interpolated at eval time.
    c. git identities → either =secretspec get= inside a generated =includes= file, or
       keep in nix and just stop reusing them for anything else.
-   d. wifi PSK → only if we move off sops for boot secrets (leave for last).
-4. Only then decide whether =sops-nix= survives for boot secrets or gets replaced by
-   secretspec's =age=/=systemd-credential= providers.
-5. Drop =git-crypt= entirely (its one remaining job is =secrets/**=, which this replaces).
+   d. wifi PSK → moves with the boot-time half (D15, =ragenix=), not with secretspec.
+4. ~~Decide whether =sops-nix= survives for boot secrets.~~ Decided (D15): boot-time
+   secrets move to =ragenix= — not sops-nix and not secretspec.
+5. Drop =git-crypt= entirely once =secrets/**= is replaced; that is its only remaining
+   job.
 
 Open questions for D2: see §9.
 
@@ -263,12 +285,13 @@ Open questions for D2: see §9.
 Requirement: a build must still succeed when no secret is available (CI, fresh clone,
 borrowed machine), falling back to defaults.
 
-What already works: with agenix/sops-nix the Nix config only ever references *paths*
-(=/run/agenix/<name>=, =/run/secrets/<name>=); values are never needed at eval. Only two
-things can still break a keyless build:
+What already works: with =ragenix= (D15) or sops-nix the Nix config only ever references
+*paths* (=/run/agenix/<name>=, =/run/secrets/<name>=); values are never needed at eval.
+Only two things can still break a keyless build:
 
-1. the encrypted file has to exist as a Nix path (agenix =file=, sops =sopsFile=);
-2. eval-time validation (sops-nix cross-checks declared secrets against the file).
+1. the encrypted file has to exist as a Nix path (ragenix =file=, sops =sopsFile=);
+2. eval-time validation — sops-nix cross-checks declared secrets against the file.
+   =ragenix= has no such step, so choosing it removes this failure mode entirely.
 
 So "no secrets" has to mean "encrypted material absent or optional" — guard the
 declarations, and let consumers fall back at *activation* time:
@@ -556,23 +579,28 @@ identifiers live in them; moving them wholesale is simpler and leaks less. Eithe
 
 * 6. Dead code — drop, don't migrate
 
-- MCP overlays =legacy-modules/overlays/mcp-server-{git,azuredevops}.nix= and their two
-  flake inputs (=modelcontextprotocol-servers=, =azure-devops-mcp=): nothing consumes the
-  packages; =~/.config/eca/config.json= has an empty =mcpServers=.
-- The six Emacs package flake inputs (=transient-compile=, =kbd-mode=,
-  =eglot-booster=, =ws-butler=, =org-menu=, =gptel-quick=) — now unreferenced.
-- =legacy-modules/shared/= (empty — gone). *Not* =secrets/gary_glover.nix=: that symlink is
+*All done in Phase A* (commit =820943e= and the preceding cleanup). Kept as the record of
+what was removed and why, so a later session doesn't re-add any of it.
+
+- [X] MCP overlays =legacy-modules/overlays/mcp-server-{git,azuredevops}.nix= and their
+  two flake inputs (=modelcontextprotocol-servers=, =azure-devops-mcp=): nothing consumed
+  the packages; =~/.config/eca/config.json= has an empty =mcpServers=.
+- [X] The six Emacs package flake inputs (=transient-compile=, =kbd-mode=,
+  =eglot-booster=, =ws-butler=, =org-menu=, =gptel-quick=) — unreferenced.
+- [X] =legacy-modules/shared/= (empty). *Not* =secrets/gary_glover.nix=: that symlink is
   load-bearing. The work standalone home resolves secrets via
   =secrets/${config.home.username}-secrets.nix=, i.e. through that exact filename, so it
   can only go once D13 is settled.
-- Historical markdown: =emacs-migration-task.md=, =nixos-rebuild-fixes.md=,
-  =emacs-upstream-emacsPackages-bug.md= — keep only still-actionable items, as Org.
-- Backup/scratch cruft: =#…#=, =*~= throughout, =test/=, =test.{el,nix,org}=,
-  =#flake.nix#=, =#config.nix#=, =kanata.kbd~=, =colorinfo.nix~=, =functions.nix~=,
-  =editor-config-hacks.el~=, =aspect-sharing.org~=, =refactor-copilot.org~=,
-  =theme-generator.org~=, =.envrc~=, and friends.
-- =legacy-modules/users/clover= — referenced by =flake.nix= but absent.
-- =Dockerfile= (empty), =todo.org= entries already resolved.
+- [X] Historical markdown: =emacs-migration-task.md=, =nixos-rebuild-fixes.md=,
+  =emacs-upstream-emacsPackages-bug.md= — still-actionable items rescued into §7, files
+  deleted.
+- [X] Backup/scratch cruft: every =#…#= and =*~= file (including the only surviving copies
+  of deleted modules such as =hosts/daelion.nix~=, =ollama.nix~=, =onlykey.nix~=,
+  =kvm.nix~= and the five overlay backups), all zero-byte files (=Dockerfile=), =.eca/=,
+  =legacy-modules/overlays/= and =legacy-modules/hosts/global/legacy/=.
+- [X] =legacy-modules/users/clover= — the dangling reference in =flake.nix= is gone (the
+  output is still broken for a second reason, see §8 Phase A).
+- [X] =todo.org= entries already resolved.
 
 * 7. Hazard watchlist (each one already cost a failed rebuild here)
 
@@ -616,7 +644,7 @@ Reordered around D1/D2: hygiene and secrets first (cheap, unblocks everything), 
 personal hosts/desktop, then generic tooling, then the private work repo, then Emacs
 finishing, then cutover.
 
-** Phase A — hygiene + secrets groundwork (in =dotfiles=)   [in progress]
+** Phase A — hygiene + secrets groundwork (in =dotfiles=)   [done]
 - [X] =modules.org= deleted; =# [[file:…]]= / =ends here= markers stripped from the 24
       tangled modules and =taskfile.dist.yaml= (D10).
 - [X] DeepSeek key out of =modules/eca.nix= into the git-crypt secrets file
@@ -635,10 +663,12 @@ finishing, then cutover.
       deleted.
 - [X] Dead API tokens deleted (=auth_tokens= in =secrets/clover-secrets.nix=); their only
       consumer, the =~/.authinfo= generator, is gone too. Nothing to rotate.
-- [ ] Fold the three untracked migration .md files into this doc, then delete them.
-- [ ] =secretspec= + =secretspec.toml= skeleton; convert =~/.authinfo= to an activation
-      read.
-- *Decision gate*: D2 mechanism + provider backend; D3 seam; D5 aspect ownership.
+- [ ] =secretspec= + =secretspec.toml= skeleton, and the ECA key converted from
+      eval-time interpolation to an activation-time read. Deferred on purpose: it is best
+      built around the first session-time secret that actually migrates (Phase C/E), so
+      the manifest is shaped by a real consumer rather than guessed.
+- *Decision gate*: ~~D2 mechanism + provider backend~~ (settled: D2/D15); D3 seam;
+  D5 aspect ownership — both still open and both block Phase D.
 
 ** Phase B — =nix-config= core: personal hosts + desktop
 - Secrets groundwork first, proven on a real secret: the =ragenix= input plus the guarded
@@ -718,7 +748,38 @@ finishing, then cutover.
 |     |                                        | agenix-rekey — needs the key at build)  |        |
 |-----+----------------------------------------+------------------------------------------+--------|
 
-* 10. How this inventory was produced
+* 10. Progress log
+
+Committed on =dotfiles= =den_migration=, oldest first. Each entry is a self-contained step;
+the tree was clean and verified at every point.
+
+|------+-----------+-------------------------------------------------------------------|
+| Step | Commit    | What                                                               |
+|------+-----------+-------------------------------------------------------------------|
+| A1   | =aabdd02=   | Drop the org tangle workflow: delete =modules.org=, strip the       |
+|      |           | generated markers from 24 modules + =taskfile.dist.yaml=            |
+| A2   | =a248df1=   | Drop the mermaid aspect (redeveloped in =nix-config= as =merman=)     |
+| A3   | =1f33317=   | Secrets: ECA key read from the secrets store; dead API tokens and  |
+|      |           | the =~/.authinfo= generator removed                                |
+| A4   | =820943e=   | Drop 8 dead flake inputs, the MCP overlays, the overlay-loading     |
+|      |           | block, and the dangling =users/clover= import                       |
+| A5   | =68b8993=   | Add this document                                                  |
+|------+-----------+-------------------------------------------------------------------|
+
+Also done outside =dotfiles=:
+
+- =nix-config= worktree =…/.git_dotfiles-migration= created on branch
+  =migrate-dotfiles= from =main@f30dca7=. It is untouched so far.
+
+Verification used for A1–A5: every changed =.nix= parses; =taskfile.dist.yaml= still
+valid YAML; =nix build --dry-run .#nixosConfigurations.belisarius.config.system.build.toplevel=
+exits 0; =nix eval= of =belisarius='s =eca/config.json= resolves the interpolated key; the
+repo's own pre-commit hooks (including =deadnix= and =nixfmt=) pass on every commit.
+
+Known-still-broken (pre-existing, not a regression): the standalone
+=homeConfigurations."gary_glover@next.co.uk"= — see Phase A above and D13.
+
+* 11. How this inventory was produced
 
 Read every =.nix= under =dotfiles/legacy-modules= and =dotfiles/modules= plus
 =flake.nix=, =config.nix=, =.sops.yaml=, =.gitattributes=, =secrets/*= (key names and

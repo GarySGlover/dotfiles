@@ -1,4 +1,3 @@
-# [[file:../../modules.org::*Programming][Programming:1]]
 {
   flake.aspects =
     { aspects, ... }:
@@ -8,7 +7,6 @@
           direnv
           go
           guix
-          mermaid
           yaml
         ];
         homeManager = {
@@ -18,4 +16,3 @@
       };
     };
 }
-# Programming:1 ends here

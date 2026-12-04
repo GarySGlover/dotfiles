@@ -7,10 +7,10 @@ Living document. Deliberately kept in =dotfiles= (the repo being retired) and *n
 =nix-config=: it contains work-shaped context that must not enter the public repo's
 history.
 
-Current state: Phase A is done and committed in =dotfiles=. D0, D1, D2, D10 and D15 are
-settled; D3–D9 and D11–D14 are open. =nix-config= work has *started* — the boot-time
-secrets layer is staged in the =migrate-dotfiles= worktree but not committed, and it
-currently fails to evaluate on purpose (mid-refactor; see below).
+Current state: Phase A is done and committed in =dotfiles=; the boot-time secrets layer is
+done and committed in =nix-config= (=migrate-dotfiles=, =6dbe8be=) and evaluates green.
+D0, D1, D2, D10, D15 and D16 are settled; D3–D9 and D11–D14 are open. =flake.lock= still
+has no =ragenix= entry, deliberately: no host includes that mechanism yet.
 
 * Where to start (session handoff)
 
@@ -23,21 +23,21 @@ This assumes nothing but this document has been read.
   exist. =main= is at =f30dca7= and must stay clean. Migration work happens in the
   worktree =…/.git_dotfiles-migration= on branch =migrate-dotfiles=. Three other worktrees
   (=.git_main=, =…-import=, =…-port=) share the same git dir; leave them alone.
-- *State on disk now*: six files staged in that worktree, nothing committed. New:
-  =modules/secrets/{ragenix,fallback,secrets-tux-password}.nix=. Modified:
-  =modules/igloo.nix=, =modules/vm.nix=, =AGENTS.md= (a new =## Comments= section). See
-  §10 for the per-file table. =flake.nix=/=flake.lock= are *unchanged* — =nix run
-  .#write-flake= aborted before writing (chicken-and-egg, §12).
-- *It currently fails, deliberately*: =nix flake check --no-build= dies with
-  #+begin_src text
-    error: attribute 'secrets-tux-password' missing
-    at …modules/igloo.nix:7:7
-  #+end_src
-  because =den.aspects.igloo.includes= names that aspect while the file of that name only
-  *contributes* to the two implementation aspects. Resolving it is decision §2.5.
-- *Next task*: pick one of the two options in §2.5 (per-secret scoping), fix the aspect so
-  eval is green again, then run =nix run .#write-flake= to pull in the =ragenix= input,
-  then re-check keyless, then add the real =.age= files.
+- *State on disk now*: working tree clean at =6dbe8be= on =migrate-dotfiles=, one commit
+  ahead of =main=. It adds =modules/secrets/{ragenix,fallback}.nix= and touches
+  =modules/tux.nix=, =modules/igloo.nix=, =modules/vm.nix=, =modules/defaults.nix=,
+  =AGENTS.md= and =.gitignore=. See §10 for the per-file table. =flake.nix= /
+  =flake.lock= are *unchanged*: the =ragenix= input is declared in
+  =modules/secrets/ragenix.nix= but nothing locks it yet, because no host includes that
+  mechanism.
+- *It evaluates*: =nix flake check --no-build= → =all checks passed!=. Verified by hand,
+  not inferred: =users.users.tux.initialPassword = "tux"=, =hashedPasswordFile = null=,
+  =config.age= absent from =igloo= (the ragenix wiring is genuinely not in the tree rather
+  than overridden), and the VM boots and logs in with the default password.
+- *Next task*: real hosts. Add =belisarius= and =cornaith= as =den.hosts=, port the two
+  hardware-configs verbatim, drop the =igloo=/=tux= placeholders — and that is also when
+  the first host includes =secrets-ragenix=, so =nix run .#write-flake= finally pulls the
+  input in and the first real =.age= file can be committed.
 - *Working preferences*, recorded in the target repo rather than here: comments stay
   minimal (=AGENTS.md= → =## Comments=); human-facing docs are Org.
 - *Never*: commit to =nix-config= =main=, or put this document (or any work detail) into
@@ -170,6 +170,13 @@ carried by two implementation aspects (real = ragenix, fallback = dev defaults) 
 per host by aspect inclusion. No =builtins.pathExists=, no =secretsPath= option, no
 =enable= flag. Measurements and the framework reasons are in §2.4, §2.5 and §12.
 
+*D15 amendment (session 3)*: "one aspect per secret" is dropped as well. The two mechanism
+aspects stay, but a secret's wiring lives with its owner (§2.5): the host states which
+mechanism it has, the owner of the secret branches on it with =den.lib.policy.when=. That
+removes both the per-secret fan-out and the need for any host to name a mechanism twice.
+Only host-owned material (wifi PSK, host keys) still wants a host-level aspect, because
+its owner *is* the host.
+
 * 1. Target repo topology
 
 |-----------------------------+----------+------------------------------------------------|
@@ -265,8 +272,8 @@ Where it doesn't fit on its own:
 |-------------------------+------------------------------------------+--------------------|
 | Class                   | Mechanism                                | Where              |
 |-------------------------+------------------------------------------+--------------------|
-| boot / system secrets    | =ragenix= (=.age= per secret) behind a    | nix-config +       |
-| (password hashes, wifi,  | guarded =secretsPath= — see D15 and §2.4  | work-config        |
+| boot / system secrets    | =ragenix= (=.age= per secret), chosen per | nix-config +       |
+| (password hashes, wifi,  | host by aspect — see D15 and §2.5         | work-config        |
 | host keys)               |                                          |                    |
 | user / app secrets       | =secretspec= + =secretspec.toml=, values | per repo, per      |
 | (git identities, tokens) | in an age file outside the repo          | profile            |
@@ -358,13 +365,13 @@ knowledge of keys.
 so it needs the master key at build time. That is now the *only* mechanism ruled out on
 keyless grounds.
 
-** 2.5 den architecture for boot-time secrets (in progress)
+** 2.5 den architecture for boot-time secrets (DECIDED)
 
 The target repo is a den dendritic flake that uses *no* custom =options=, no =lib.mkIf= and
-no =mkForce= — gating is structural, by which aspects a host includes. So the secrets layer
+no =mkForce=. Gating is structural, by which aspects a host includes — so the secrets layer
 is aspects, not an =enable= flag.
 
-Staged in the worktree (uncommitted):
+Committed as =6dbe8be=:
 
 - =den.aspects.secrets-ragenix= :: the real implementation — declares the =ragenix= flake
   input, imports =ragenix.nixosModules.default=, sets =age.identityPaths=.
@@ -372,38 +379,38 @@ Staged in the worktree (uncommitted):
 - =den.aspects.secrets-fallback= :: the development implementation — no decryption, and it
   emits a =warnings= entry so it can never be silently active.
   (=modules/secrets/fallback.nix=)
-- *one aspect per secret*, owning both implementations plus the consumer wiring, so a
-  secret's whole story sits in one file (=modules/secrets/secrets-tux-password.nix= today).
-- *the host picks the implementation*: =den.aspects.igloo.includes= names
-  =secrets-ragenix=; because =igloo= doubles as the VM, =modules/vm.nix= flips it with
-  =den.aspects.igloo.excludes = [ den.aspects.secrets-ragenix ]= plus
-  =includes = [ den.aspects.secrets-fallback ]=. den's aspect-level =excludes= are
-  authoritative over a parent's =includes=, which is exactly the statement "this subtree
-  cannot decrypt" (§12).
+- *the host picks the implementation* by which mechanism aspect it includes: one statement
+  per host, no =excludes= needed. =igloo= is only the VM and has no host key, so it
+  includes =secrets-fallback= alone; =modules/vm.nix= is back to =tty-autologin= plus the
+  =vm= package. The staged version had igloo include the real mechanism and then exclude
+  it from the VM — two statements about one host that only existed because the placeholder
+  host doubles as the VM.
+- *per-secret wiring lives with its owner*, not in a per-secret aspect. tux's password is a
+  fact about tux, so it sits in =den.aspects.tux.provides.to-hosts.includes= — whichever
+  host accepts tux gets his password. Each implementation is an inline aspect wrapped in
+  =den.lib.policy.when (ctx: ctx.hasAspect …)=, so the ragenix wiring is only *in the tree*
+  on hosts that carry the ragenix module, which is what makes =age.secrets= exist at all.
+  Host-owned material (wifi PSK, host keys) will land the same way once ported.
 
-*Open question for next session — per-secret scoping.* As staged, each per-secret file
-*contributes* to the two implementation aspects, so every host that includes
-=secrets-ragenix= declares *every* secret in the repo; each secret would then have to be
-encrypted to every host or activation would spam failures. Two candidates:
+*Per-secret scoping — settled, and the candidates that lost.* The staged shape had each
+per-secret file *contribute* to both implementation aspects, so every host including
+=secrets-ragenix= declared *every* secret in the repo and each would have had to be
+encrypted to every host. Rejected:
 
-1. *Value surface* (leaning this way). =den.aspects.secrets= declares
-   =wolf.secrets.{names,dev,file}= in the =nixos= class. A per-secret aspect becomes
-   implementation-agnostic: it declares its name and dev default and consumes
-   =config.wolf.secrets.file.<name>=. The implementations fill =file= — =secrets-ragenix=
-   from =secrets/<name>.age= by convention, =secrets-fallback= from =wolf.secrets.dev=.
-   Per-secret aspects then scope per host, and each consumer is written once. Cost: the
-   repo's first custom =options= namespace (precedent exists in the old config's
-   =wolf.*= options). Verified: =hashedPasswordFile= is =types.nullOr types.str= in the
-   pinned nixpkgs, and =types.path= accepts both absolute strings and derivations, so one
-   path-valued option can carry either implementation.
-2. *Conditional includes.* =den.lib.policy.when (ctx: ctx.hasAspect …)= or
-   =den.lib.aspects.fx.includes.includeIf=. den ships and regression-tests exactly this
-   shape — =templates/ci/…/fx-includeIf.nix= is a sops-vs-age provider switch — and it
-   adds no new options. But den's own docs warn that =includes= must not depend on
-   =hasAspect= (a back-edge with no fixed point), so this needs a cycle test before it is
-   trusted.
+1. *Value surface* — a =den.aspects.secrets= declaring =wolf.secrets.{names,dev,file}=,
+   with each implementation filling =file=. Rejected: it introduces the repo's first custom
+   =options= namespace to express a choice den already expresses structurally, and the
+   option exists only to be branched on later.
+2. *Conditional includes* — =den.lib.aspects.fx.includes.includeIf (ctx: ctx.hasAspect …)=.
+   Rejected: that is a =hasAspect= guard *inside an =includes= list*, which den documents
+   as an anti-pattern (§12).
+3. *=lib.mkIf= in a module body* — den's other documented =hasAspect= position, and the
+   first shape prototyped here. Rejected on a harder ground than taste: a false =mkIf= does
+   not stop an option path from being evaluated, so a host without the ragenix module still
+   dies on =age.secrets= not existing.
 
-Neither is settled; §12 records the framework details that decide it.
+What is left, and what was committed: the *host* states its mechanism participation
+structurally (one include), and the *secret owner* branches on it with =policy.when=.
 
 * 3. What is already done (=nix-config=)
 
@@ -752,10 +759,11 @@ finishing, then cutover.
   D5 aspect ownership — both still open and both block Phase D.
 
 ** Phase B — =nix-config= core: personal hosts + desktop
-- Secrets layer: the two implementation aspects from §2.5 are already staged; settle the
-  per-secret scoping question, then add =clover='s password hash and the wireless PSK as
-  the first two real =.age= files. The keyless-build guarantee is already proven (§2.4), so
-  this is now about the per-host story, not build plumbing.
+- Secrets layer: mechanism and per-owner branching are done (§2.5). What is left is the
+  first real =.age= files — =clover='s password hash and the wireless PSK — plus letting
+  the =ragenix= input into =flake.lock= when a host first includes =secrets-ragenix=. The
+  keyless-build guarantee is already proven (§2.4), so this is about the per-host story,
+  not build plumbing.
 - Real =den.hosts= (=belisarius=, =cornaith=), users =clover=; kill the =igloo=/=tux=
   placeholders; port both hardware-configs verbatim.
 - Host-shared aspects: boot/efi, wireless, security, steam, host-core, users
@@ -831,6 +839,11 @@ finishing, then cutover.
 |     |                                        | Ciphertext committed; impl chosen per   |        |
 |     |                                        | host by aspect (§2.4/§2.5)              |        |
 |-----+----------------------------------------+------------------------------------------+--------|
+| D16 | User → host content delivery           | DECIDED: explicit =mutual-provider= +    | DECIDED|
+|     |                                        | =user-aspects= on =den.schema.host=, not |        |
+|     |                                        | den's transition default (ends           |        |
+|     |                                        | 2027-01-01; see §12).                    |        |
+|-----+----------------------------------------+------------------------------------------+--------|
 
 * 10. Progress log
 
@@ -855,11 +868,11 @@ Also done outside =dotfiles=:
 - =nix-config= worktree =…/.git_dotfiles-migration= created on branch
   =migrate-dotfiles= from =main@f30dca7=.
 
-** Session 2 — staged in =nix-config=, nothing committed
+** Session 2 — staged in =nix-config=, nothing committed   [superseded by session 3]
 
-=migrate-dotfiles= is still at =f30dca7= plus a staged index; =flake.nix=/=flake.lock= are
-untouched. The tree does *not* evaluate right now (see the handoff at the top of this
-document).
+At the end of that session =migrate-dotfiles= was at =f30dca7= plus a staged index, and
+=flake.nix=/=flake.lock= were untouched. None of it was committed: the tree did not
+evaluate, because S5 names an aspect that only S4's *contributions* declared.
 
 |------+---------------------------------------------+------------------------------------------|
 | Step | File                                        | What                                     |
@@ -875,15 +888,54 @@ document).
 |      |                                             | plus its consumer wiring                 |
 | S5   | =modules/igloo.nix=                            | Host includes =secrets-ragenix= + the       |
 |      |                                             | secret aspect                            |
-| S6   | =modules/vm.nix=                               | Excludes =secrets-ragenix=, includes the   |
+| S6   | =modules/vm.nix=                              | Excludes =secrets-ragenix=, includes the   |
 |      |                                             | fallback (igloo is the VM)               |
 |------+---------------------------------------------+------------------------------------------|
 
-Verification state: the baseline =nix flake check --no-build= was *green* before any change
-(§13 lists the commands). After S1–S6 it fails with the =attribute
-'secrets-tux-password' missing= error quoted in the handoff. Nothing else was run:
-=nix run .#write-flake= aborted on that same eval error, which is why =flake.lock= still
-has no =ragenix= entry. No commit, no build, no =rebuild.
+** Session 3 — committed in =nix-config= (=6dbe8be=, branch =migrate-dotfiles=)
+
+S1–S6 were never committed; S7–S14 replace them. The staged design was wrong in two ways
+that only showed up once it was written down: per-secret files contributing to both
+mechanism aspects fanned every secret out to every host, and =vm.nix= stated a second,
+contradictory thing about the same host. §2.5 records the design that replaced it.
+
+|------+---------------------------------------------+------------------------------------------|
+| Step | File                                        | What                                     |
+|------+---------------------------------------------+------------------------------------------|
+| S7   | =modules/secrets/fallback.nix=                | Rewritten: mechanism marker and its      |
+|      |                                             | warning only; no per-secret defaults,    |
+|      |                                             | and no =den= argument (the path is an    |
+|      |                                             | option path, not a variable)             |
+| S8   | =modules/secrets/ragenix.nix=                 | Unchanged from S2                        |
+| S9   | =modules/secrets/secrets-tux-password.nix=    | Deleted: tux's password moved into       |
+|      |                                             | =tux.nix=                                 |
+| S10  | =modules/tux.nix=                             | =provides.to-hosts= is aspect-shaped and  |
+|      |                                             | carries both implementations, each       |
+|      |                                             | guarded with =policy.when= +             |
+|      |                                             | =ctx.hasAspect=                          |
+| S11  | =modules/igloo.nix=                           | Includes =secrets-fallback= alone; no     |
+|      |                                             | =excludes= anywhere                       |
+| S12  | =modules/vm.nix=                              | Back to =tty-autologin= plus the =vm=      |
+|      |                                             | package                                  |
+| S13  | =modules/defaults.nix=                        | =den.schema.host.includes= =              |
+|      |                                             | =mutual-provider= +                      |
+|      |                                             | =user-aspects= (D16)                     |
+| S14  | =.gitignore=                                  | =*.qcow2= (the VM disk image)            |
+|------+---------------------------------------------+------------------------------------------|
+
+Verification for S7–S14: =nix flake check --no-build= → =all checks passed!=, with only the
+deliberate =secrets-fallback= warning; =users.users.tux.initialPassword= = =tux=;
+=hashedPasswordFile= = =null=; =config.age= absent from =igloo=, i.e. the ragenix wiring is
+not in the tree at all rather than overridden; the VM boots and logs in with the default
+password (checked by hand); =den='s #694 migration warning is gone, so nothing rides the
+2027-01-01 transition default; =deadnix=, =nixfmt=, =statix=, =ripsecrets= and =typos= pass
+on the commit.
+
+Verification state of the abandoned S1–S6 staging: the baseline =nix flake check --no-build=
+was *green* before any change (§13 lists the commands), and after S1–S6 it failed with
+=attribute 'secrets-tux-password' missing=. Nothing else was run: =nix run .#write-flake=
+aborted on that same eval error, which is why =flake.lock= still has no =ragenix= entry.
+No commit, no build, no =rebuild.
 
 Verification used for A1–A5: every changed =.nix= parses; =taskfile.dist.yaml= still
 valid YAML; =nix build --dry-run .#nixosConfigurations.belisarius.config.system.build.toplevel=
@@ -965,9 +1017,15 @@ evaluating this flake. Read the source with:
   den's own example (=templates/example/…/hasAspect-examples.nix=) is a *secrets provider*
   switch (agenix-rekey vs sops-nix) written exactly this way.
 - =den.lib.policy.when predicate aspect= and
-  =den.lib.aspects.fx.includes.includeIf predicate aspects=: conditional inclusion, claimed
-  cycle-safe; the shipped regression test =templates/ci/…/fx-includeIf.nix= is a
-  sops-vs-age fallback switch.
+  =den.lib.aspects.fx.includes.includeIf predicate aspects=: conditional inclusion. They
+  are not equivalent in standing: =policy.when= over an *inline aspect* is documented as
+  the safe way to ask =hasAspect= (={docs/explanation/structural-introspection.mdx}=, and
+  =choosing-a-mechanism.mdx= lists it as *the* answer to "include something only when other
+  aspects are present"), while den's own =hasAspect-examples.nix= forbids =hasAspect=
+  inside an =includes= list — which is exactly the shape =includeIf= produces. Guards are
+  deferred and re-evaluated after siblings resolve (include order does not matter), scoped
+  to the entity's own subtree plus ancestors, and exclude-aware.
+  =templates/ci/…/fx-includeIf.nix= is a framework regression test, not a recommendation.
 - den's docs warn against letting an aspect's =includes= depend on =hasAspect= — the tree
   depends on every =includes=, so that is a back-edge.
 - =lib.mkIf= inside =includes= is *not* supported and fails silently (it type-checks as an
@@ -989,15 +1047,28 @@ evaluating this flake. Read the source with:
 - =den.ctx= is *deprecated*: a shim forwarding to =den.schema.<kind>.includes=. Anything
   describing =den.ctx.nixos= / =den.ctx.home= as per-class aspects is the previous API.
   =den.stages= is removed and throws.
-- *User→host content is mid-migration (#694)*. A user aspect's =nixos= output *does* reach
-  the host today (verified: =den.aspects.tux.nixos= sets =boot.loader.grub.enable = false=
-  and it lands in =nixosConfigurations.igloo=), but den prints a migration warning naming
-  =den.schema.host.includes = [ den.batteries.user-aspects ]=, or
-  =den.batteries.mutual-provider= for =provides.to-hosts=, or
-  =den.migrations.user-host-content.acknowledged = true=. Do not add *new* user→host
-  config before deciding this.
-- =provides.to-hosts= is *inert* here: it needs =den.batteries.mutual-provider=, and
-  nothing includes it. =modules/tux.nix= sets it with an empty body, so it is latent.
+- *User→host content (#694) — decided, see D16.* A user aspect's =nixos= output *does*
+  reach the host, but until it is made explicit it does so through den's transition
+  default, which ends at =den.lib.migrations.removalDate= (=2027-01-01=) and prints a
+  warning naming both ways out: =den.schema.host.includes = [ den.batteries.user-aspects ]=
+  for a user's own class content and =den.batteries.mutual-provider= for
+  =provides.to-hosts=, or =den.migrations.user-host-content.acknowledged = true= to drop
+  the defaults instead. This repo now includes both batteries explicitly
+  (=modules/defaults.nix=), which silences the warning without depending on that date.
+- =provides.to-hosts= is *not* inert: =mutual-provider= registers a transition default on
+  every host (=modules/aspects/batteries/mutual-provider.nix=), so provided content lands
+  even without an explicit include. The empty =provides.to-hosts.nixos= in =tux.nix= was
+  latent only because it had no body.
+- =provides.to-hosts= accepts an *aspect*, not just a module: =applyProvide= returns an
+  attrset carrying =includes= unchanged, so =provides.to-hosts.includes = [ … ]= works and
+  can hold =policy.when= wrappers. The class-key form (=provides.to-hosts.nixos=) takes a
+  module, and there =mkIf= cannot hide a missing option.
+- Guard predicates: write =(ctx: ctx.hasAspect …)=, not =({ host, ... }: host.hasAspect …)=.
+  The destructured form makes =host= a *required* argument, and the guard context at a user
+  scope carries no =host= stub, so it fails with =called without required argument 'host'=.
+- Module argument versus option path: in a flake-parts module, =den.aspects.x.nixos = …= is
+  an *option path*, not a variable read. It needs no =den= argument, and =deadnix= is right
+  to flag one whose only occurrence is such a path.
 - Batteries at this rev (16): =define-user=, =hostname=, =primary-user=, =user-shell=,
   =tty-autologin=, =vm-autologin=, =host-aspects=, =user-aspects=, =mutual-provider=,
   =forward=, =import-tree=, =flake-scope=, =inputs'=, =self'=, =unfree=, =insecure=.

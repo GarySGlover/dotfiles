@@ -9,8 +9,12 @@ history.
 
 Current state: Phase A is done and committed in =dotfiles=; the boot-time secrets layer is
 done and committed in =nix-config= (=migrate-dotfiles=, =6dbe8be=) and evaluates green.
-D0, D1, D2, D10, D15 and D16 are settled; D3–D9 and D11–D14 are open. =flake.lock= still
+D0–D2, D4–D5, D10, D15–D18 are settled; D3, D7–D9 and D11–D14 are open. =flake.lock= still
 has no =ragenix= entry, deliberately: no host includes that mechanism yet.
+
+Session 4 changed the *order* and the *posture*, not any mechanism. Hosts are now the last
+thing to migrate (D17) so =dotfiles= keeps building and stays in daily use throughout, and
+nothing is ported verbatim (D18). =belisarius= is the only migration target (D6).
 
 * Where to start (session handoff)
 
@@ -34,10 +38,21 @@ This assumes nothing but this document has been read.
   not inferred: =users.users.tux.initialPassword = "tux"=, =hashedPasswordFile = null=,
   =config.age= absent from =igloo= (the ragenix wiring is genuinely not in the tree rather
   than overridden), and the VM boots and logs in with the default password.
-- *Next task*: real hosts. Add =belisarius= and =cornaith= as =den.hosts=, port the two
-  hardware-configs verbatim, drop the =igloo=/=tux= placeholders — and that is also when
-  the first host includes =secrets-ragenix=, so =nix run .#write-flake= finally pulls the
-  input in and the first real =.age= file can be committed.
+- *Next task*: the reusable layer, not hosts. Phase C (§8): generic session tooling — git,
+  ssh, direnv, go, guix, core/nix, eca, yaml, json/python/shell, terminal TUIs — each one
+  reviewed, den-shaped and re-agreed as still wanted before it lands (D18). Hosts are
+  deliberately last (D17).
+- *Hosts, when they come* (Phase G): =belisarius= only (D6), and no verbatim
+  =hardware-configuration.nix= — =github:NixOS/nixos-hardware= plus reviewed machine
+  settings (D18). That step is also where a host first includes =secrets-ragenix=, so
+  =nix run .#write-flake= finally pulls the input in and the first real =.age= file is
+  committed. *Trap found session 4*: =modules/tux.nix= already sets
+  =age.secrets.tux-password.file = ../secrets/tux-password.age=, and =nix-config= has no
+  =secrets/= directory at all — that path is inert only because no host includes the
+  ragenix aspect, and forcing it is exactly §2.4's "missing ciphertext" eval failure.
+  Commit the ciphertext in the same step as the include.
+- *Constraint on every step*: =dotfiles= must stay buildable and usable. Nothing is deleted
+  from it, and no piece is dropped, until its replacement is proven in =nix-config=.
 - *Working preferences*, recorded in the target repo rather than here: comments stay
   minimal (=AGENTS.md= → =## Comments=); human-facing docs are Org.
 - *Never*: commit to =nix-config= =main=, or put this document (or any work detail) into
@@ -177,13 +192,63 @@ removes both the per-secret fan-out and the need for any host to name a mechanis
 Only host-owned material (wifi PSK, host keys) still wants a host-level aspect, because
 its owner *is* the host.
 
+** D17 — Migration order: hosts last (DECIDED)
+Resolved session 4. Hosts are the *last* thing to migrate, not the first. Everything
+reusable — session tooling, desktop stack, emacs, aspects — lands in =nix-config= and gets
+exercised there while =belisarius= keeps building and running from =dotfiles=. A host flips
+only when =dotfiles= can no longer build, or can no longer be made to do what is wanted.
+
+Why: the working setup has to survive the migration. A half-migrated host either runs the
+old config or a broken new one, with no way back mid-way; keeping the host on the old repo
+until the new one is genuinely complete makes every phase additive and independently
+testable. It also keeps the daily driver out of the blast radius of the framework questions
+(den details, stylix hazards, config-assembly design) that are still moving.
+
+The second reason is the payoff: by the time a host is defined, nearly all of it must
+already exist as reusable aspects — which is exactly the shape a *private* host needs.
+Defining =belisarius= at the end is therefore the rehearsal for defining work machines and
+users outside =nix-config= (D1/D3), where the same seam must work without leaking anything
+into the public repo.
+
+Consequences to keep in mind:
+
+- The secrets layer (=6dbe8be=) stays green but *unexercised* until then: the decrypt path
+  has never run, only the keyless build and the =igloo= fallback (§2.4).
+- The =igloo=/=tux= placeholders stop being throwaway boilerplate and become the migration's
+  *test fixture*: every reusable aspect should be consumable by them before a real host
+  exists.
+- The =nixosConfigurations= cutover is a single, late, reversible event rather than a
+  running background condition.
+
+** D18 — Porting posture: nothing verbatim (DECIDED)
+Resolved session 4. Every piece that moves is put through the same four questions, in
+order:
+
+1. *Still relevant?* Re-agreed as wanted, not carried over because it exists. Several items
+   in §4 are suspected superseded already (§4.5's package table, =wolf.system.*=, the
+   scripts/taskfile layer).
+2. *Den-shaped?* Redesigned in den's terms — aspects, batteries, host/user ownership —
+   rather than transliterated. No new =options=, no =mkIf=, no =mkForce= (§2.5, §12).
+3. *Still correct?* Reconceived where the old shape was a workaround, and reconfigured
+   where the old settings were personal taste frozen in place.
+4. *Already maintained elsewhere?* Checked against the community before writing it
+   ourselves.
+
+The clearest instance is the hardware layer. =legacy-modules/hosts/belisarius/= is a
+snowflaked =hardware-configuration.nix= plus a pile of AMD tuning.
+=github:NixOS/nixos-hardware= already carries per-machine profiles with the kernel params,
+microcode and power settings that go with them — so the first question is *whether
+belisarius has an exact profile there*, not how to copy a file. The same test applies to
+every aspect in §4: the inventory is a list of *subjects to review*, not a list of files to
+reproduce.
+
 * 1. Target repo topology
 
 |-----------------------------+----------+------------------------------------------------|
 | Repo                        | Vis.     | Owns                                           |
 |-----------------------------+----------+------------------------------------------------|
-| =nix-config=                 | public   | flake infra, den aspects, personal hosts       |
-|                             |          | (belisarius, cornaith), emacs, desktop,        |
+| =nix-config=                 | public   | flake infra, den aspects, personal host        |
+|                             |          | (=belisarius= only — D6), emacs, desktop,      |
 |                             |          | generic dev tooling, personal secrets *decls*  |
 | =work-config= (new, private) | private  | work user, work hosts/overlays, work git        |
 |                             |          | identities, work browsers, work ECA, work      |
@@ -211,6 +276,16 @@ The seam between the two is still an open decision (D3). Options, cheapest first
    contract, most work; only worth it if option 1 or 2 pinches.
 4. *Profile switch* — work config as an aspect inside =nix-config= selected by host. Fails
    D1 (work content still in the public repo). Rejected.
+
+*Rehearsed instead of settled (session 5).* =dotfiles= now consumes =nix-config= through den's
+own cross-flake mechanism — a published *namespace* (option 2's shape with a far narrower
+contract): =nix-config= exports =flake.denful.nixconfig= containing references to
+=den.aspects.git= / =den.aspects.eca=, and the consumer imports it with
+=inputs.den.namespace "nixconfig" [ … ]=. That makes option 2 cheap, since the consumer
+couples to a namespace name rather than to =nix-config='s module tree, while still letting
+work aspects =includes = [ nixconfig.git ]= and emit on the same quirk routes as the personal
+ones. D3 stays open only in the sense that the *private repo's* shape (namespaces vs
+=extendModules=) is not yet written down.
 
 * 2. Secrets
 
@@ -297,7 +372,12 @@ Migration steps (small, independently testable):
    b. ECA config =providers.*.key= → activation script. Phase A moved the key out of the
       module and into the secrets file, but it is still interpolated at eval time.
    c. git identities → either =secretspec get= inside a generated =includes= file, or
-      keep in nix and just stop reusing them for anything else.
+      keep in nix and just stop reusing them for anything else. *Settled (session 5)*: keep
+      them in nix, literally. The personal identity does not deserve the "secret" label —
+      every commit already publishes name and email in its metadata, and both this repo's
+      and =dotfiles=' history are public, so it is not private today in any meaningful
+      sense. The *work* identity is different: it ties the config to an employer (D1), so
+      the private repo emits that one, on the same den quirk route (§8 Phase C).
    d. wifi PSK → moves with the boot-time half (D15, =ragenix=), not with secretspec.
 4. ~~Decide whether =sops-nix= survives for boot secrets.~~ Decided (D15): boot-time
    secrets move to =ragenix= — not sops-nix and not secretspec.
@@ -434,9 +514,10 @@ structurally (one include), and the *secret owner* branches on it with =policy.w
 
 ** 3.2 Emacs — the completed bulk
 
-- 49 fragments =dotfiles/emacs/*.el= ↔ 49 modules =modules/emacs/*.nix= (1:1; only
-  =tux.el= is user-scoped, and =core.nix= / =elisp-lint.el= / =reformatter.nix= are
-  infrastructure).
+- 54 fragments =dotfiles/emacs/*.el= ↔ 55 modules =modules/emacs/*.nix=: 52 pair 1:1. The
+  extras are =core.nix= and =reformatter.nix= (infrastructure with no fragment), and
+  =tux.el= is user-scoped — it is wired in =modules/tux.nix=, not from =modules/emacs/=
+  (=elisp-lint.el= also lives in =modules/emacs/= and is driven by =modules/checks.nix=).
 - =modules/emacs/core.nix= builds one Emacs via =nix-wrapper-modules=, exposed as
   =packages.<system>.emacs=, as the =programs.emacs.package= default (=lib.mkDefault=),
   and (additively) as =pkgs.mkEmacsWith= through =overlays.default=. This repo already
@@ -450,15 +531,27 @@ structurally (one include), and the *secret owner* branches on it with =policy.w
 ** 3.3 Placeholders to delete as real config lands
 
 - =modules/igloo.nix= (=hello= + =vim=), =modules/tux.nix= (partly reusable: yamlfmt
-  config, =mkEmacsWith= pattern), =modules/hosts.nix= (=tux@igloo=), and the two
-  =# User TODO: REMOVE THIS= blocks in =modules/defaults.nix=.
+  config, =mkEmacsWith= pattern — and its guarded tux-password pair is the live exercise of
+  §2.5), =modules/hosts.nix= (=tux@igloo=), and the one remaining
+  =# User TODO: REMOVE THIS= block in =modules/defaults.nix= (=aspects.tux.nixos=).
+  Per D17 these are the *test fixtures* for Phases C–E, not scratch files: they go at the
+  host step, not before.
 
 * 4. Inventory of what is still only here
 
-Sizes: =legacy-modules/= 47 files / ~1.8k lines; =dotfiles/modules/= 26 files / ~1.1k
-lines; =scripts/= 13 scripts / ~320 lines.
+Sizes (re-counted session 4): =legacy-modules/= 45 =.nix= files (50 files total) / ~1.7k
+lines; =dotfiles/modules/= 26 files / ~1.1k lines; =scripts/= 13 scripts / ~320 lines.
+Under D18 these are review subjects, not a port list.
 
 ** 4.1 Host / system layer (=legacy-modules/hosts=)
+
+Review note (D18): the host directories are the part this document expects to change most.
+=nixos-hardware= encodes per-machine kernel params, microcode and power settings, so the
+first thing to establish is whether =belisarius= has an exact profile there; whatever is
+left over is the host's own *intent* — services, =lact=, realtime limits, which graphics
+stack — not the generated =hardware-configuration.nix=. =cornaith= was an *unfinished*
+machine and is dropped outright (D6) — its row stays only as a record of what a second
+machine looked like; the expectation is that den makes the next one cheap.
 
 |---------------------------------+------------------------------------------------------|
 | Item                            | Content                                              |
@@ -482,7 +575,7 @@ lines; =scripts/= 13 scripts / ~320 lines.
 |                                 | microcode, amdgpu kernel params) + graphics 32-bit,    |
 |                                 | =services.lact=, clinfo/mesa-demos/vulkan-tools/       |
 |                                 | amdgpu_top, realtime group + udev + pam limits         |
-| =cornaith/=                     | Intel+NVIDIA laptop: hardware-config (kvm-intel,       |
+| =cornaith/=  (dropped)          | Intel+NVIDIA laptop: hardware-config (kvm-intel,       |
 |                                 | broadcom, UUID filesystems, nvidia block), graphics,   |
 |                                 | realtime group + pam limits                            |
 | =live/live.nix=                 | installer/live ISO: ags, sops, many videoDrivers,      |
@@ -526,6 +619,15 @@ Also: standalone =homeConfigurations."gary_glover@next.co.uk"= in =dotfiles/flak
 | =window-manager/niri/=              | wl-kbptr pinned override, =niri.configFiles.legacy= |
 |-------------------------------------+------------------------------------------------|
 
+How identity is delivered today (§4.2 =development/git=): the module =import=s
+=secrets/${config.home.username}-secrets.nix= at *eval* time — a git-crypt plaintext file
+resolved by *home username*, which is why =secrets/gary_glover.nix= is a symlink and is
+load-bearing for the work home. From it: =git_username= → =user.name=, =github_user= →
+=github.user=, =git_creds= → =~/.git-credentials=, and =git_remotes_emails= /
+=git_folders_emails= → =programs.git.includes= entries, each a *condition → email* pair
+(=hasconfig:remote.*.url:…= or =gitdir:…=). Identity is therefore a rule set, not one value:
+which email applies is decided per remote or per directory.
+
 ** 4.3 Aspects in =dotfiles/modules= (=flake-aspects= flavour)
 
 Already aspect-shaped, but =flake.aspects.*= rather than =den.aspects.*= — a rewrite,
@@ -565,9 +667,11 @@ not a copy.
 
 ** 4.4 Secrets (as verified in §0)
 
-=.sops.yaml= (4 age recipients: clover, auberon, belisarius, cornaith — no =auberon= host
-directory exists any more), =secrets/global.yaml= (2 password hashes + wireless env),
-=secrets/clover-secrets.nix= (git identities + work firefox engines + 2 API tokens,
+=.sops.yaml= (4 age recipients: clover, auberon, belisarius, cornaith — of which only
+=clover= and =belisarius= are still live: no =auberon= host directory exists, and
+=cornaith= is dropped (D6). When the recipients map across to =.age= files (D15) the dead
+two should simply not be re-keyed), =secrets/global.yaml= (2 password hashes + wireless
+env), =secrets/clover-secrets.nix= (git identities + work firefox engines + 2 API tokens,
 git-crypt protected), =secrets/gary_glover.nix= (symlink to the same file),
 =secrets/work-secrets.nix=, and =scripts/git-crypt-unlock.sh=.
 
@@ -645,7 +749,7 @@ keep/drop decision — several look superseded by a different approach):
 | repo infra, CI, pre-commit,     | work user + passwd/hashed secrets            |
 | docs, emacs aspect system       | work git identities (remotes/folders emails, |
 | all =dotfiles/emacs/*.el=         | =github_user= for the work account)           |
-| hosts belisarius + cornaith     | work firefox profile + engines (ADO,          |
+| host belisarius (D6)            | work firefox profile + engines (ADO,          |
 | steam, gui/audio/video          | ServiceNow) + work browser settings          |
 | niri, kanshi, kanata, stylix    | work ECA config (enterprise provider URL,     |
 | terminal stack, shells, starship| work MCP servers)                            |
@@ -660,10 +764,15 @@ keep/drop decision — several look superseded by a different approach):
 |                                | =secretspec.toml= / profile)                   |
 |--------------------------------+---------------------------------------------|
 
-Judgement call needed (D5): =azure=, =kubernetes=, =terraform= are generic tools but
-exclusively work-used here. Keeping the aspects public is harmless as long as no
-identifiers live in them; moving them wholesale is simpler and leaks less. Either way
-*identifiers* (subscription ids, org names, cluster names, extension lists) go private.
+Note on the left column: =dotfiles/emacs/*.el= above means *nix-config's* =dotfiles/=
+directory (54 fragments), not the retiring repo — the two share the name.
+
+Judgement call, *settled* (D5): =azure=, =kubernetes=, =terraform= (and =az-tui=, =sofka=) are
+generic tooling and stay in the public repo — they hold no secret values, and the repo
+being public is not a reason to hide the fact that the tooling is used. What must stay
+private is *identifiers*: subscription ids, org names, cluster names, extension lists,
+the =github-copilot= enterprise URL. Each of these aspects still goes through the D18
+review like everything else; being generic is not being reviewed.
 
 * 6. Dead code — drop, don't migrate
 
@@ -728,9 +837,10 @@ what was removed and why, so a later session doesn't re-add any of it.
 
 * 8. Draft phasing (each phase ends with a decision gate)
 
-Reordered around D1/D2: hygiene and secrets first (cheap, unblocks everything), then
-personal hosts/desktop, then generic tooling, then the private work repo, then Emacs
-finishing, then cutover.
+Reordered twice. First around D1/D2: hygiene and secrets first, because they are cheap and
+unblock everything. Then around D17: *hosts last*. The rule that orders the rest is "what
+can be built and exercised without a real host". =dotfiles= keeps building and stays in
+daily use at every step, and nothing leaves it until its replacement is proven here.
 
 ** Phase A — hygiene + secrets groundwork (in =dotfiles=)   [done]
 - [X] =modules.org= deleted; =# [[file:…]]= / =ends here= markers stripped from the 24
@@ -753,54 +863,139 @@ finishing, then cutover.
       consumer, the =~/.authinfo= generator, is gone too. Nothing to rotate.
 - [ ] =secretspec= + =secretspec.toml= skeleton, and the ECA key converted from
       eval-time interpolation to an activation-time read. Deferred on purpose: it is best
-      built around the first session-time secret that actually migrates (Phase C/E), so
-      the manifest is shaped by a real consumer rather than guessed.
-- *Decision gate*: ~~D2 mechanism + provider backend~~ (settled: D2/D15); D3 seam;
-  D5 aspect ownership — both still open and both block Phase D.
+      built around the first session-time secret that actually migrates (Phase C, and its
+      work-shaped counterparts in the private repo), so the manifest is shaped by a real
+      consumer rather than guessed.
+- *Decision gate*: ~~D2 mechanism + provider backend~~ (settled: D2/D15); D3 seam (blocks
+  Phase F) and D5 aspect ownership (blocks C/E) — both still open.
 
-** Phase B — =nix-config= core: personal hosts + desktop
-- Secrets layer: mechanism and per-owner branching are done (§2.5). What is left is the
-  first real =.age= files — =clover='s password hash and the wireless PSK — plus letting
-  the =ragenix= input into =flake.lock= when a host first includes =secrets-ragenix=. The
-  keyless-build guarantee is already proven (§2.4), so this is about the per-host story,
-  not build plumbing.
-- Real =den.hosts= (=belisarius=, =cornaith=), users =clover=; kill the =igloo=/=tux=
-  placeholders; port both hardware-configs verbatim.
-- Host-shared aspects: boot/efi, wireless, security, steam, host-core, users
-  (or den batteries where they cover it).
-- =nixpkgs-config= aspect (allowUnfree, insecure packages, rocm, steam override) next to
-  =modules/nixpkgs-overlays.nix=.
-- =niri= first (including the config-assembly design, D7), then kanshi, kanata, stylix
-  (hazards 1 & 2), audio/video/gui, xdg, fonts, terminal stack.
-- *Decision gate* per app: keep as-is, reconfigure, or drop (user expects to change some).
-- *Exit*: full graphical session on =belisarius= from =nix-config= alone.
+** Phase B — boot-time secrets layer   [done, but unexercised]
+Committed as =6dbe8be= (§2.5): two mechanism aspects, per-owner =policy.when= branching,
+and =mutual-provider= + =user-aspects= made explicit. Green — but no ciphertext has ever
+been decrypted: the only hosts so far are the =igloo= fixture and the VM, both on the
+fallback.
+- Deliberately incomplete: the =ragenix= input is declared but not locked, because nothing
+  includes =secrets-ragenix= yet. =nix run .#write-flake= picks it up the first time a host
+  does.
+- What is left is not a phase of its own: the first real =.age= files are =clover='s
+  password hash and the wireless PSK, and both are host-owned, so they land with G.
 
-** Phase C — =nix-config= generic tooling
-- git, ssh, direnv, go, guix, core/nix, eca (package + generic config), yaml,
-  json/python/shell, terminal TUI tools, browsers (personal profile only).
-- Move surviving scripts/taskfile either into =nix-config= as =nh= aliases/pre-commit or
-  drop them (the fish aliases pointing at =~/dotfiles/scripts/= must be rewritten).
-- *Exit*: =nix build= of the custom packages (=sofka=, =az-tui=, =eca=) green.
+** Phase C — reusable session layer (generic, host-independent)
+*Boundary rule*: C is everything that is *text-mode* — usable over =ssh= or in a VM tty, with
+no compositor needed to validate it. Anything that needs a graphical session (niri, kitty,
+browsers, stylix, fonts, kanshi, kanata, audio/video/gui, udev rules) is Phase D, and
+anything only a real host has (boot, kernel, host keys) is Phase G.
 
-** Phase D — =work-config= (private) bootstrap
-- Create the private flake consuming =nix-config= (D3 option 1 or 2).
-- Add work user, work git identities, work firefox profile/engines, work ECA config,
-  work dev shell, work secret declarations.
-- =azure=/=kubernetes=/=terraform= land here or stay generic per D5.
-- *Exit*: work machine's =homeConfigurations= builds and applies.
+|---------------------+---------------------------------+------------------------------------------|
+| Subject             | Source today                    | What the review has to settle            |
+|---------------------+---------------------------------+------------------------------------------|
+| =nix= tooling        | =modules/core/nix.nix=           | =core= is a vague name for one package    |
+|                     | (deadnix, manix, =nh=,           | list — name it =nix-tooling=; is         |
+|                     | nix-index, nix-tree, nixd,      | =nix-index= still wanted alongside =nh=;  |
+|                     | nixfmt)                         | split editor side (=nixd=) from CLI side  |
+| Shells + prompt     | =terminal/shells/=,              | why both fish and bash; the starship     |
+|                     | =terminal/starship/=             | config is large — port whole or trim;    |
+|                     |                                 | the fish aliases point into              |
+|                     |                                 | =~/dotfiles/scripts/= (D11)               |
+| Small TUI tools     | =terminal/gum/= (gum, skate),    | which survive: =gum=/=skate= used at all;  |
+|                     | =modules/terminal.nix= (btop,   | =btop= uses =force_tty= as a workaround;  |
+|                     | lm_sensors, radeontop)          | =az-tui= is generic (D5) — is it used     |
+| git                 | =development/git/=               | splits four ways: generic settings        |
+|                     |                                 | (aliases, prune, =git.ignores=) stay     |
+|                     |                                 | public; =user.name= and the per-remote    |
+|                     |                                 | =user.email= come from secrets (D2);      |
+|                     |                                 | =credential.helper=                       |
+|                     |                                 | shelling to =az= plus per-remote and     |
+|                     |                                 | per-folder emails are work → private (D1);|
+|                     |                                 | =hooksPath= + template hooks probably    |
+|                     |                                 | drop in favour of per-repo =git-hooks=    |
+| ssh                 | =tools/ssh/=                     | =matchBlocks= for work hosts → private;   |
+|                     |                                 | the key-generation oneshot is superseded |
+|                     |                                 | by host keys + ragenix (D15)?            |
+| Languages           | =languages/{json,python,shell}=,  | one aspect per language may be fan-out;  |
+|                     | =modules/{go,yaml,docker}.nix=    | is =black= + =sessionPath= still wanted;  |
+|                     |                                 | is =docker-language-server= used; where  |
+|                     |                                 | is the line between "language" and "tool"|
+| =direnv=             | =modules/direnv.nix=             | it pokes =programs.starship.settings=      |
+|                     |                                 | directly — own the coupling explicitly   |
+|                     |                                 | rather than reaching into another aspect |
+| =guix=               | =modules/guix.nix=               | still used? the GC service half is        |
+|                     |                                 | host-level → G, only the package is C    |
+| =eca=                | =modules/eca.nix=               | split package (public aspect, GraalVM    |
+|                     |                                 | build + updater) from config; the        |
+|                     |                                 | =github-copilot= =next-plc.ghe.com= entry |
+|                     |                                 | is work → private; the DeepSeek key moves |
+|                     |                                 | to activation (Phase A leftover, D2)     |
+| Scripts / taskfile  | =scripts/=, =taskfile.dist.yaml=  | D11: =nh= aliases + pre-commit, or drop  |
+| Aspect composition  | =roles/{programming,devops}=,     | rewrite as den =includes=; =project.nix=   |
+|                     | =modules/project.nix=            | contributes to =aspects.programming= as    |
+|                     |                                 | well, which is a naming bug to resolve   |
+|---------------------+---------------------------------+------------------------------------------|
+
+- =azure= / =kubernetes= / =terraform= are in C (D5): generic aspects, public repo, no
+  identifiers, each reviewed like everything else.
+- *Started (session 5)*: =git= landed and is exercised by the =tux@igloo= fixture;
+  =eca='s package half landed (prebuilt upstream binary, so no GraalVM); its provider config
+  still waits on the session-secrets step. Both are described per aspect in the target
+  repo's =docs/modules.org=, which is the new home for "how to use an aspect".
+- Put every piece through D18's four questions before it lands, and record the verdict next
+  to it here, so the next session does not re-litigate it.
+- *Exercise*: an aspect is only "reusable" if it can be consumed by the =tux@igloo= fixture
+  as well as by a real host later. That fixture is what makes this phase testable now.
+- *Exit*: the custom packages build (=eca=, =sofka=, =az-tui=) and the session tools are
+  usable in the VM over =ssh=.
+
+** Phase D — desktop / session stack
+=niri= first, including the config-assembly design (D7), then kanshi, kanata, stylix
+(hazards 1 & 2 — expect the wrapped-Emacs setup-hook problem here), audio/video/gui,
+=terminal/kitty=, browsers (personal profile only), udiskie/brightnessctl, xdg desktop
+entries, fonts, and the Xreal udev rules.
+- *Exercise*: =nix run .#vm= reaches a working graphical session driven entirely by aspects.
+  That is the closest thing to a real host available before G, and the only place the GUI
+  work can be validated without touching =belisarius=.
+- *Decision gate* per app: keep as-is, reconfigure, or drop.
 
 ** Phase E — Emacs finishing
 - =local.el= → user fragment via =pkgs.mkEmacsWith= (split genuinely-global bits out).
-- =~/.authinfo=, aspell + =dict.txt=, =emacs-lsp-booster=, =pandoc=, =wl-clipboard=,
-  =wtype=, =programs.git.ignores=, =services.emacs= (=defaultEditor=,
+- aspell + =dict.txt=, =emacs-lsp-booster=, =pandoc=, =wl-clipboard=, =wtype=,
+  =programs.git.ignores=, =services.emacs= (=defaultEditor=,
   =startWithUserSession="graphical"=).
 - Resolve the §4.5 package table (re-add as fragments, or document as dropped).
-- *Exit*: =elisp-lint= green; git sync + AKS cred workflow works.
+- Some of this is work-shaped — the git-sync + AKS cred workflow especially — and belongs in
+  the private repo instead; decide per item against D5/D9.
+- *Exit*: =elisp-lint= green.
 
-** Phase F — cutover + archive
-- Run =belisarius= (then =cornaith=) from the new repos for a couple of weeks.
-- Decide which scripts/CI/docs survive; port as Org.
-- Archive =dotfiles= (history retains only git-crypt ciphertext, per §0).
+** Phase F — the private seam (D3), before any host depends on it
+Prove that a host and a user can be defined *outside* =nix-config=, consuming it as an
+input, without identifiers entering the public repo. A throwaway repo, or the work repo's
+skeleton, is enough.
+- Why before hosts: this is the property the split exists for, and it is cheapest to fix
+  while no real host depends on =nix-config='s internal layout. Building =belisarius= last
+  (G) then validates the seam against a machine that has to work every day.
+- *Decision gate*: D3 — =extendModules= (cheapest, flagged "recommended for v1" in §1),
+  re-running the dendritic tree (full aspect reuse, couples to internal layout), or an
+  exported =mkHost=/=mkHome= API.
+
+** Phase G — hosts last (=belisarius= only; D6/D17)
+- Hardware via =github:NixOS/nixos-hardware= plus a reviewed remainder: firmware, AMD
+  power/kernel params, =services.lact=, 32-bit graphics, realtime group + pam limits. Each
+  item re-agreed, several probably dropped (D18).
+- Host-shared aspects: boot/efi, wireless, security, steam, host-core, the =clover= user
+  (or den batteries where they cover it); =nixpkgs-config= aspect (allowUnfree, insecure
+  packages, rocm, steam override) alongside =modules/nixpkgs-overlays.nix=.
+- First host includes =secrets-ragenix=: commit =secrets/*.age= (tux's placeholder,
+  =clover='s password hash, the wifi PSK) *in the same step*, then =nix run .#write-flake=
+  to lock the input. See the trap under "Where to start".
+- Drop the =igloo=/=tux= placeholders and the =defaults.nix= =REMOVE THIS= block — they were
+  the fixture for B–E, not content.
+- *Exit*: full graphical session on =belisarius= from =nix-config= alone, with =dotfiles=
+  untouched and still bootable.
+
+** Phase H — cutover + archive
+- Run =belisarius= from the new repos for a couple of weeks before touching =dotfiles=.
+- Decide which scripts/CI/docs survive; port as Org (D11).
+- Archive =dotfiles= (history retains only git-crypt ciphertext, per §0); the =live= ISO
+  question goes with it (D6). =cornaith= needs nothing — it was dropped outright.
 
 * 9. Decisions matrix
 
@@ -817,10 +1012,14 @@ finishing, then cutover.
 |     |                                        | exported lib API                         |        |
 | D4  | Which secret *values* leave the repo    | session-time: all (D2). boot-time: see    | CLOSED |
 |     | first / what stays                     | D15                                      |        |
-| D5  | Ownership of =azure=/=kubernetes= /       | generic aspects public + identifiers      | OPEN   |
-|     | =terraform= aspects                     | private; or all private                  |        |
-| D6  | Host roster                            | belisarius + cornaith only? keep =live=    | OPEN   |
-|     |                                        | ISO? is =auberon= still live?              |        |
+| D5  | Ownership of =azure=/=kubernetes= /       | DECIDED: generic aspects stay public —   | DECIDED|
+|     | =terraform= aspects                     | no secret *values*; *identifiers* go      |        |
+|     |                                        | private (subscription/org/cluster names, |        |
+|     |                                        | extension lists, enterprise URLs). Each  |        |
+|     |                                        | still reviewed per D18                    |        |
+| D6  | Host roster                            | DECIDED: =belisarius= only. =cornaith= was | DECIDED|
+|     |                                        | unfinished and is dropped outright; =live=  |        |
+|     |                                        | ISO still unresolved (host step, G)        |        |
 | D7  | niri config assembly                   | priority-ordered snippet collector as a   | OPEN   |
 |     |                                        | den aspect vs one hand-written config.kdl |        |
 | D8  | Language mode coverage                 | which of rust/zig/ts/cmake/dockerfile     | OPEN   |
@@ -831,7 +1030,7 @@ finishing, then cutover.
 | D11 | Scripts / taskfile / dev shells        | port, replace with =nh=+pre-commit, or    | OPEN   |
 |     |                                        | drop                                     |        |
 | D12 | State versions                         | bump to 25.11 now vs at cutover          | OPEN   |
-| D13 | Keep =homeConfigurations= standalone     | as =den.homes= / fold into =cornaith= /    | OPEN   |
+| D13 | Keep =homeConfigurations= standalone     | as =den.homes= / drop (=cornaith= is gone)  | OPEN   |
 |     | work home                              | drop                                     |        |
 | D14 | =wolf.system.*= options                 | drop if unused                           | OPEN   |
 | D15 | Boot-time secret mechanism             | DECIDED: =ragenix= alone (no            | DECIDED|
@@ -843,6 +1042,13 @@ finishing, then cutover.
 |     |                                        | =user-aspects= on =den.schema.host=, not |        |
 |     |                                        | den's transition default (ends           |        |
 |     |                                        | 2027-01-01; see §12).                    |        |
+|-----+----------------------------------------+------------------------------------------+--------|
+| D17 | Migration order                        | DECIDED: hosts last; reusable layers      | DECIDED|
+|     |                                        | first so =dotfiles= keeps building, and   |        |
+|     |                                        | the host step rehearses the private seam  |        |
+| D18 | Porting posture                        | DECIDED: no verbatim ports — re-agree,    | DECIDED|
+|     |                                        | redesign in den terms, check community    |        |
+|     |                                        | projects (e.g. =nixos-hardware=) first    |        |
 |-----+----------------------------------------+------------------------------------------+--------|
 
 * 10. Progress log
@@ -945,6 +1151,120 @@ repo's own pre-commit hooks (including =deadnix= and =nixfmt=) pass on every com
 Known-still-broken (pre-existing, not a regression): the standalone
 =homeConfigurations."gary_glover@next.co.uk"= — see Phase A above and D13.
 
+** Session 4 — plan revision; no code changed
+
+Nothing was built, evaluated or committed this session. The state on disk was re-verified
+against this document by reading the tree, and the *order and posture* were changed.
+
+Verified by reading:
+
+- Worktree =…/.git_dotfiles-migration= is clean at =6dbe8be= on =migrate-dotfiles=, one
+  commit ahead of =main@f30dca7=; =dotfiles= is clean at =41c278c= on =den_migration=.
+- =flake.lock= still has no =ragenix= entry, as recorded.
+- =modules/secrets/{ragenix,fallback}.nix= and the =tux.nix= / =igloo.nix= / =defaults.nix=
+  / =vm.nix= changes are present exactly as the S7–S14 table describes.
+- *Finding, and a trap for Phase G*: =modules/tux.nix= sets
+  =age.secrets.tux-password.file = ../secrets/tux-password.age=, but =nix-config= has no
+  =secrets/= directory at all. That path is inert only because no host includes
+  =secrets-ragenix=; forcing it is exactly §2.4's "missing ciphertext" eval failure. Commit
+  the ciphertext in the same step as the include.
+- Counts corrected in place: §3.2 (54 fragments ↔ 55 emacs modules, not 49/49), §3.3 (one
+  =REMOVE THIS= block, not two), §4 (=legacy-modules= is 45 =.nix= files / ~1.7k lines).
+
+Decisions taken:
+
+- *D17*: hosts move last, so =dotfiles= stays buildable and in daily use throughout; the
+  host step doubles as the rehearsal for the private seam.
+- *D6*: =belisarius= only. =cornaith= was an unfinished machine and is dropped outright
+  rather than parked (corrected at review: den is expected to make the next machine cheap).
+- *D18*: nothing ported verbatim — re-agree, redesign in den's terms, and check what the
+  community already maintains (notably =nixos-hardware= for the hardware layer) before
+  writing it ourselves.
+- §8 renumbered to match: C session tooling, D desktop stack, E Emacs, F private seam,
+  G hosts, H cutover.
+
+The build and VM claims in this document are session 3's and were *not* re-run here.
+
+** Session 5 — Phase C starts: =git= and =eca= aspects (staged in =nix-config=)
+
+Staged on =migrate-dotfiles=, not committed. =nix flake check --no-build= → =all checks
+passed!=, and both are verified by hand rather than inferred.
+
+- =modules/git.nix= (new): the generic =git= aspect — =enable=, =init.defaultBranch=,
+  =core.askPass= empty, =fetch.prune=/=pruneTags=, two aliases, the global ignore list. No
+  identity in it: identity is delivered over a new *quirk route*, =den.quirks.git-identity=,
+  and merged by the aspect, so the aspect never names a user and two users on one host
+  cannot collide. =modules/tux.nix= emits ={ name = "tux"; email = "tux@localhost"; }= to
+  exercise the route; verified by evaluating
+  =…igloo…home-manager.users.tux.programs.git.settings=.
+- =modules/eca.nix= (new): the ECA CLI from upstream's *prebuilt native release* rather
+  than =buildGraalvmNativeImage=. Upstream ships =eca-native-*.zip= per platform, which
+  removes the GraalVM toolchain, the build args mirroring upstream =build.clj= as of
+  0.93.2, and the platform gap. Pinned to the published =.sha256= on a plain =fetchurl=, so
+  a bump is two edits and =versionCheckHook= fails a half-done one.
+- The old =passthru.updateScript= is *not* carried over: nothing consumed it (no
+  =nix-update=, no =update.nix=; the taskfile's =update= only refreshes flake inputs), and
+  it was nixpkgs-shaped (=nix-instantiate --eval -A eca.version= / =eca.jar.drvAttrs=), so
+  it could never have run from the flake.
+- =modules/emacs/eca.nix= now includes =den.aspects.eca=: the Emacs =eca= package shells
+  out to the binary, so the binary must exist wherever that config does. It also makes
+  =packages.<system>.eca= reachable — an aspect nothing reaches exports no package.
+- =docs/modules.org= (new): a per-aspect *usage* reference (quirk routes to emit, values to
+  supply, update procedure), linked from =README.org= and =architecture.org=. It also
+  corrects =architecture.org='s description of quirks as metadata: they are data routes
+  (§12).
+- CI: macOS dropped from the matrix. Linux is what is actually built and tested.
+
+** The consumption loop — settled, and it is how every later step must end
+
+=dotfiles= now consumes what was migrated, so each step is verified three ways at once: the
+removed code, the new code, and the link between them.
+
+- =nix-config= publishes a den *namespace*: =flake.denful.nixconfig=, whose members are
+  *references* to =den.aspects.git= / =den.aspects.eca=. The definitions stay ordinary den
+  aspects (that was explicit: nix-config is den-native, no aliased aspect names); the
+  namespace name is the contract.
+- =dotfiles= runs den *partially*: it adds a =den= input (pinned to =nix-config='s rev),
+  imports =inputs.den.flakeModule= plus
+  =(inputs.den.namespace "nixconfig" [ inputs.fourleafclover-nix-config ])=, and declares
+  =den.aspects.clover= — =includes = [ nixconfig.git ]= plus its own =git-identity=
+  emission, read from the git-crypt secrets file as before.
+- That aspect is spliced into the existing home-manager block with
+  =den.lib.aspects.resolve "homeManager" den.aspects.clover=, so =dotfiles= keeps its
+  hand-built =nixosConfigurations= — no entity conversion yet (that stays Phase G).
+- =eca= is consumed as a plain package: the GraalVM build is gone from
+  =dotfiles/modules/eca.nix=, which now references
+  =inputs.fourleafclover-nix-config.packages.<system>.eca=.
+
+Verified, not inferred: =belisarius='s =programs.git.settings.user= = ={ name = "Gary
+Glover"; }=, =github.user= = =GarySGlover=, 8 =includes= conditions (per-remote and
+per-folder emails out of the secrets file), plus the new aliases/askPass/ignores — all
+rendered by the migrated aspect; and =nix build --dry-run … belisarius … toplevel= exits 0.
+The =eca= package resolved as =0.177.0= from
+=…/0.177.0/eca-native-static-linux-amd64.zip=.
+
+Operational gotchas this loop introduced (each cost a failed eval):
+
+- A =path:= flake input is *locked by narHash*, so every change in =nix-config= needs
+  =nix flake update fourleafclover-nix-config= in =dotfiles= before it is visible — a stale
+  lock shows up as =cannot find attribute 'denful.nixconfig'=.
+- New files must be =git add=-ed before any =nix= command, in *both* repos (visible here as
+  =attribute 'clover' missing=).
+- Quirk *routes* do not travel with a namespace; the consumer declares =den.quirks.<name>=
+  itself or nothing is delivered.
+- Exporting an aspect's class module directly does not work: den boxes it in a functor whose
+  quirk arguments bind in the aspect's own scope. Use =den.lib.aspects.resolve= or entities.
+
+Decisions taken:
+
+- Git identity values are *literal* in =nix-config=, not secretspec; the work identity is
+  emitted by the private repo on the same route.
+- Package bumps become =task= targets (D11), deferred. =nix-update= is not assumed to work
+  against these definitions (an interpolated URL and a hash inside an attrset).
+- D3's seam is now being *rehearsed* rather than argued: namespaces (option 2's shape, with
+  a much narrower contract) are what =dotfiles= uses today, so the private repo can adopt
+  the same mechanism later without new design work.
+
 * 11. How this inventory was produced
 
 Read every =.nix= under =dotfiles/legacy-modules= and =dotfiles/modules= plus
@@ -1008,6 +1328,33 @@ evaluating this flake. Read the source with:
 - Consequence: "aspect A hands values to whatever includes it" is *not* a den primitive.
   The available tools are constraints, conditional includes, or the module system's own
   option merge.
+
+** =den.quirks= are data routes, not metadata
+
+The repo's own =den.quirks.emacs= makes quirks look like aspect metadata (in fact
+=docs/architecture.org= calls them that, which is wrong). =den.quirks.<n>= *declares a named
+data route*; any aspect emits on it, and any class module in the same scope consumes every
+contribution by naming it as a function argument:
+
+#+begin_src nix
+  den.quirks.firewall.description = "Firewall port declarations";
+
+  den.aspects.nginx.firewall = { ports = [ 80 443 ]; };
+
+  den.aspects.networking.nixos = { firewall, ... }: {
+    networking.firewall.allowedTCPPorts = concatMap (f: f.ports) firewall;
+  };
+#+end_src
+
+- The consumer receives a *list* of contributions, =[]= when nobody emitted.
+- Scoping is the entity's own scope and the class is irrelevant: a user aspect's emission is
+  read by that user's =homeManager= and =nixos= modules, never by the host's (user→host needs
+  =den.lib.policy.pipe.expose= at user scope; host→user needs a host-scope =pipe.from=).
+- Sibling users on one host cannot see each other's values.
+- =den.classes= and =den.quirks= must not share a key (den asserts this), so route names are
+  their own namespace.
+- This is the mechanism for "one aspect declares a fact, another renders it" — the shape both
+  git identity and session-time secrets need (§2.3, §8 Phase C).
 
 ** Structural selection vs conditional selection
 

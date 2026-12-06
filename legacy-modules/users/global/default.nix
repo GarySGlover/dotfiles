@@ -3,7 +3,6 @@
   ./browsers/chrome/default.nix
   ./browsers/firefox/default.nix
   ./development/git/default.nix
-  ./editors/emacs/emacs.nix
   ./editors/emacs/packages.nix
   ./languages/json/default.nix
   ./languages/python/default.nix

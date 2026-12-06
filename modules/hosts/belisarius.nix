@@ -1,4 +1,4 @@
-{ inputs, ... }:
+{ inputs, den, ... }:
 {
   flake.nixosConfigurations.belisarius = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
@@ -39,17 +39,20 @@
             home.username = "clover";
             home.homeDirectory = "/home/clover";
             wolf.secretsPath = ../../secrets;
-            imports = with inputs.self.modules.homeManager; [
-              core
-              devops
-              editor
-              environment
-              options
-              programming
-              style
-              terminal
-              tilingWindowManager
-            ];
+            imports =
+              with inputs.self.modules.homeManager;
+              [
+                core
+                devops
+                editor
+                environment
+                options
+                programming
+                style
+                terminal
+                tilingWindowManager
+              ]
+              ++ [ (den.lib.aspects.resolve "homeManager" den.aspects.clover) ];
           };
           sharedModules = (import ../../legacy-modules/users/global);
         };

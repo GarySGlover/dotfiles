@@ -1,12 +1,9 @@
 {
   config,
-  lib,
   pkgs,
   ...
 }:
 let
-  inherit (builtins) hasAttr;
-  inherit (lib) mkIf forEach;
   secrets = import ../../../../../secrets/${config.home.username}-secrets.nix;
 in
 {
@@ -58,11 +55,7 @@ in
     programs.git = {
       enable = true;
       settings = {
-        user.name = "${secrets.git_username}";
-        core = {
-          askPass = "";
-          hooksPath = "${config.xdg.configHome}/git/hooks";
-        };
+        core.hooksPath = "${config.xdg.configHome}/git/hooks";
         credential.helper = [
           "!f() { \
             user=$(az account show --query user.name -o tsv | sed 's/@.*//'); \
@@ -71,35 +64,7 @@ in
             echo \"password=$pass\"; \
           }; f"
         ];
-        fetch = {
-          prune = true;
-          pruneTags = true;
-        };
-        github = mkIf (hasAttr "github_user" secrets) {
-          user = "${secrets.github_user}";
-        };
-        alias = {
-          fetchp = "fetch --force";
-          clean-ignored = "!f() { if [ \"$1\" = \"--delete\" ]; then git ls-files --ignored --exclude-standard --others -z | xargs -0 rm -rf; else git ls-files --ignored --exclude-standard --others; echo 'Run with --delete to actually remove.'; fi; }; f";
-        };
       };
-      includes =
-        forEach secrets.git_remotes_emails (x: {
-          condition = "hasconfig:remote.*.url:${x.condition}";
-          contents = {
-            user = {
-              email = "${x.email}";
-            };
-          };
-        })
-        ++ forEach secrets.git_folders_emails (x: {
-          condition = "gitdir:${x.condition}";
-          contents = {
-            user = {
-              email = "${x.email}";
-            };
-          };
-        });
     };
   };
 }

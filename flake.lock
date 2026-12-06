@@ -104,6 +104,22 @@
       "original": {
         "owner": "denful",
         "repo": "den",
+        "rev": "12b2146708a7bc96f26604ae6dd4fd1d0c0d4691",
+        "type": "github"
+      }
+    },
+    "den_2": {
+      "locked": {
+        "lastModified": 1794889876,
+        "narHash": "sha256-4RqSFoccwakuCWob78d28kUOjuHdhT1TVETLNaX8NdA=",
+        "owner": "denful",
+        "repo": "den",
+        "rev": "12b2146708a7bc96f26604ae6dd4fd1d0c0d4691",
+        "type": "github"
+      },
+      "original": {
+        "owner": "denful",
+        "repo": "den",
         "type": "github"
       }
     },
@@ -249,7 +265,7 @@
     "fourleafclover-nix-config": {
       "inputs": {
         "compile-targets": "compile-targets",
-        "den": "den",
+        "den": "den_2",
         "flake-file": "flake-file",
         "flake-parts": "flake-parts_3",
         "git-hooks-nix": "git-hooks-nix",
@@ -262,17 +278,14 @@
         ]
       },
       "locked": {
-        "lastModified": 1796234594,
-        "narHash": "sha256-jjcZRL4lT+tw4YBvPfL+sEOiLM3Xs+OdXf90oj1IwYM=",
-        "ref": "refs/heads/main",
-        "rev": "f30dca7a4cb898b597d09a7f41c7e4362d47a544",
-        "revCount": 45,
-        "type": "git",
-        "url": "https://codeberg.org/fourleafclover/nix-config.git"
+        "lastModified": 1796575031,
+        "narHash": "sha256-Ma4PyX1tDw0kkp8pAMz4RsjXXKnOIdfQLwWAV2kAj4A=",
+        "path": "/home/clover/src/fourleafclover--nix-config__home__code/.git_dotfiles-migration",
+        "type": "path"
       },
       "original": {
-        "type": "git",
-        "url": "https://codeberg.org/fourleafclover/nix-config.git"
+        "path": "/home/clover/src/fourleafclover--nix-config__home__code/.git_dotfiles-migration",
+        "type": "path"
       }
     },
     "fromYaml": {
@@ -538,6 +551,7 @@
     },
     "root": {
       "inputs": {
+        "den": "den",
         "flake-aspects": "flake-aspects",
         "flake-parts": "flake-parts",
         "fourleafclover-nix-config": "fourleafclover-nix-config",

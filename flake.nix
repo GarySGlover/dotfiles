@@ -9,6 +9,10 @@
 
   inputs = {
     nixpkgs.url = "nixpkgs/nixpkgs-unstable";
+    den = {
+      # Same rev as nix-config's lock: the namespace is evaluated on both sides.
+      url = "github:denful/den/12b2146708a7bc96f26604ae6dd4fd1d0c0d4691";
+    };
     home-manager = {
       url = "github:nix-community/home-manager/master";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -36,7 +40,9 @@
       inputs.flake-parts.follows = "flake-parts";
     };
     fourleafclover-nix-config = {
-      url = "git+https://codeberg.org/fourleafclover/nix-config.git";
+      # Temporary, migration-only: the local nix-config worktree, so the
+      # migrated aspects/packages are exercised here before they are published.
+      url = "path:/home/clover/src/fourleafclover--nix-config__home__code/.git_dotfiles-migration";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -58,6 +64,8 @@
         imports = [
           inputs.flake-aspects.flakeModule
           (inputs.import-tree ./modules)
+          inputs.den.flakeModule
+          (inputs.den.namespace "nixconfig" [ inputs.fourleafclover-nix-config ])
         ];
         flake =
           let

@@ -278,8 +278,8 @@
         ]
       },
       "locked": {
-        "lastModified": 1796575031,
-        "narHash": "sha256-Ma4PyX1tDw0kkp8pAMz4RsjXXKnOIdfQLwWAV2kAj4A=",
+        "lastModified": 1796850908,
+        "narHash": "sha256-+UMp0nxoFSVOGBXbFEzwc5/FmFHl7y8rznSWST+pA/w=",
         "path": "/home/clover/src/fourleafclover--nix-config__home__code/.git_dotfiles-migration",
         "type": "path"
       },

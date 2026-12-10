@@ -5,7 +5,6 @@
       devops = {
         includes = with aspects; [
           azure
-          docker
           kubernetes
           terraform
         ];

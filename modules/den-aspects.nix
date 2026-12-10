@@ -19,7 +19,16 @@ in
   };
 
   den.aspects.clover = {
-    includes = [ nixconfig.git ];
+    includes = [
+      nixconfig.cli
+      nixconfig.direnv
+      nixconfig.git
+      nixconfig.ssh
+    ];
+
+    homeManager = {
+      programs.fish.enable = true;
+    };
 
     git-identity = [
       (

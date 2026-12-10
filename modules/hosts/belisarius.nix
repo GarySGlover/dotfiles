@@ -3,9 +3,7 @@
   flake.nixosConfigurations.belisarius = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
     modules = [
-      inputs.self.modules.nixos.core
       inputs.self.modules.nixos.entertainment
-      inputs.self.modules.nixos.guix
       inputs.self.modules.nixos.tilingWindowManager
       inputs.sops-nix.nixosModules.sops
       # Still using the legacy modules for now:
@@ -42,14 +40,11 @@
             imports =
               with inputs.self.modules.homeManager;
               [
-                core
                 devops
                 editor
                 environment
                 options
-                programming
                 style
-                terminal
                 tilingWindowManager
               ]
               ++ [ (den.lib.aspects.resolve "homeManager" den.aspects.clover) ];

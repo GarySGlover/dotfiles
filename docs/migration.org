@@ -8,13 +8,16 @@ Living document. Deliberately kept in =dotfiles= (the repo being retired) and *n
 history.
 
 Current state: Phase A is done and committed in =dotfiles=; the boot-time secrets layer is
-done and committed in =nix-config= (=migrate-dotfiles=, =6dbe8be=) and evaluates green.
-D0–D2, D4–D5, D10, D15–D18 are settled; D3, D7–D9 and D11–D14 are open. =flake.lock= still
-has no =ragenix= entry, deliberately: no host includes that mechanism yet.
+done and committed in =nix-config= (=migrate-dotfiles=, =6dbe8be=), and session 5 added the
+=git= / =eca= aspects on top of it (=949a49a=). Session 6 added the session-layer aspects
+(=cli=, =direnv=, =ssh=) and is *uncommitted in both repos*. D0–D2, D4–D5, D10, D15–D19 are
+settled; D3, D7–D9 and D11–D14 are open. =flake.lock= still has no =ragenix= entry,
+deliberately: no host includes that mechanism yet.
 
 Session 4 changed the *order* and the *posture*, not any mechanism. Hosts are now the last
 thing to migrate (D17) so =dotfiles= keeps building and stays in daily use throughout, and
-nothing is ported verbatim (D18). =belisarius= is the only migration target (D6).
+nothing is ported verbatim (D18). Session 6 added the rule that decides what a reusable
+aspect may hold at all (D19). =belisarius= is the only migration target (D6).
 
 * Where to start (session handoff)
 
@@ -27,21 +30,28 @@ This assumes nothing but this document has been read.
   exist. =main= is at =f30dca7= and must stay clean. Migration work happens in the
   worktree =…/.git_dotfiles-migration= on branch =migrate-dotfiles=. Three other worktrees
   (=.git_main=, =…-import=, =…-port=) share the same git dir; leave them alone.
-- *State on disk now*: working tree clean at =6dbe8be= on =migrate-dotfiles=, one commit
-  ahead of =main=. It adds =modules/secrets/{ragenix,fallback}.nix= and touches
-  =modules/tux.nix=, =modules/igloo.nix=, =modules/vm.nix=, =modules/defaults.nix=,
-  =AGENTS.md= and =.gitignore=. See §10 for the per-file table. =flake.nix= /
-  =flake.lock= are *unchanged*: the =ragenix= input is declared in
-  =modules/secrets/ragenix.nix= but nothing locks it yet, because no host includes that
-  mechanism.
-- *It evaluates*: =nix flake check --no-build= → =all checks passed!=. Verified by hand,
-  not inferred: =users.users.tux.initialPassword = "tux"=, =hashedPasswordFile = null=,
-  =config.age= absent from =igloo= (the ragenix wiring is genuinely not in the tree rather
-  than overridden), and the VM boots and logs in with the default password.
-- *Next task*: the reusable layer, not hosts. Phase C (§8): generic session tooling — git,
-  ssh, direnv, go, guix, core/nix, eca, yaml, json/python/shell, terminal TUIs — each one
-  reviewed, den-shaped and re-agreed as still wanted before it lands (D18). Hosts are
-  deliberately last (D17).
+- *State on disk now*: two uncommitted changesets. In =nix-config= on =migrate-dotfiles=
+  (=949a49a=, one commit ahead of =main=) the six session-layer aspects of session 6 are
+  staged: =modules/{cli,starship,direnv,ssh}.nix= are new, =modules/{nh,namespace,tux}.nix=
+  are edited. In =dotfiles= on =den_migration= the consumption is unstaged: =clover=
+  includes the new aspects, and sixteen module files are deleted (see §10). Both trees
+  evaluate.
+- *It evaluates* (session 6): =nix flake check --no-build= → =all checks passed!= in *both*
+  repos, and =nix build --dry-run .#nixosConfigurations.belisarius.config.system.build.toplevel=
+  exits 0. Verified by hand, not inferred: the rendered =~/.ssh/config= (=Host 192.168.*.*=
+  block, then =Host *=), =programs.starship.settings=, =home.sessionVariables.DIRENV_LOG_FORMAT
+  = ""=, =services.ssh-agent.enable = true=, and =home.packages= on both =tux= (25 entries
+  including =nh=, =btop=, =fd=, =jq=, =lm_sensors=, =ripgrep=, =yq=, =starship=, =direnv=,
+  =git=, =eca=, =fish=) and =belisarius/clover=. §10 has the full verification for each
+  session.
+- *Next task*: finish Phase C (§8). Language servers are parked on dev shells (the user has
+  design work there); =azure= / =kubernetes= / =terraform= and the scripts/taskfile question
+  (D11) are what remains, then aspect composition (the =roles/= rewrite).
+- *Trap found session 6*: in a =nix-config= module, a file-level ={ pkgs, ... }:= argument is
+  the *flake-parts* module's argument — flake-parts has no =pkgs=, so an aspect written as
+  =den.aspects.x.homeManager = { home.packages = with pkgs; … }= (attrset, not function)
+  fails with =attribute 'pkgs' missing=. The class module itself must be the function:
+  =den.aspects.x.homeManager = { pkgs, ... }: { … }=.
 - *Hosts, when they come* (Phase G): =belisarius= only (D6), and no verbatim
   =hardware-configuration.nix= — =github:NixOS/nixos-hardware= plus reviewed machine
   settings (D18). That step is also where a host first includes =secrets-ragenix=, so
@@ -52,7 +62,9 @@ This assumes nothing but this document has been read.
   ragenix aspect, and forcing it is exactly §2.4's "missing ciphertext" eval failure.
   Commit the ciphertext in the same step as the include.
 - *Constraint on every step*: =dotfiles= must stay buildable and usable. Nothing is deleted
-  from it, and no piece is dropped, until its replacement is proven in =nix-config=.
+  from it until its replacement is proven in =nix-config= — *except* a deliberate drop, which
+  is allowed when it is signed off and recorded in §10 with its reason (session 6 dropped
+  fourteen items that way; that was the point of reviewing them rather than porting them).
 - *Working preferences*, recorded in the target repo rather than here: comments stay
   minimal (=AGENTS.md= → =## Comments=); human-facing docs are Org.
 - *Never*: commit to =nix-config= =main=, or put this document (or any work detail) into
@@ -543,6 +555,13 @@ Sizes (re-counted session 4): =legacy-modules/= 45 =.nix= files (50 files total)
 lines; =dotfiles/modules/= 26 files / ~1.1k lines; =scripts/= 13 scripts / ~320 lines.
 Under D18 these are review subjects, not a port list.
 
+*The tables below are the pre-migration inventory.* Session 6 removed sixteen files from
+=dotfiles= (seven migrated, nine dropped — §10 has the table), so the rows for
+=languages/{json,python,shell}=, =terminal/{gum,shells,starship}=, =tools/ssh=,
+=modules/{core/nix,terminal,direnv,go,yaml,docker,guix,project}.nix= and
+=roles/programming.nix= describe what was there, not what is there now. The counts above are
+still the session-4 counts.
+
 ** 4.1 Host / system layer (=legacy-modules/hosts=)
 
 Review note (D18): the host directories are the part this document expects to change most.
@@ -934,16 +953,38 @@ anything only a real host has (boot, kernel, host keys) is Phase G.
 
 - =azure= / =kubernetes= / =terraform= are in C (D5): generic aspects, public repo, no
   identifiers, each reviewed like everything else.
-- *Started (session 5)*: =git= landed and is exercised by the =tux@igloo= fixture;
-  =eca='s package half landed (prebuilt upstream binary, so no GraalVM); its provider config
-  still waits on the session-secrets step. Both are described per aspect in the target
-  repo's =docs/modules.org=, which is the new home for "how to use an aspect".
+- *Landed*: session 5 — =git= and =eca= (package half only; its provider config still waits
+  on the session-secrets step). Session 6 — =cli= (=btop=, =fd=, =jq=, =lm_sensors=,
+  =ripgrep=, =yq=, =nh=, =starship=), =direnv= and =ssh=. All are exercised by the
+  =tux@igloo= fixture and consumed by =dotfiles=; each is described per aspect in the
+  target repo's =docs/modules.org=, which is the new home for "how to use an aspect".
+- *Verdicts recorded in session 6* (D18 applied item by item, signed off before any code was
+  written — see D19 for the rule that fell out of it):
+  - *dropped outright* — =deadnix=, =nixfmt=, =nixd=, =gopls=, =yaml-language-server=,
+    =docker-language-server= (repo-owned, see D19); =shellcheck=, =black= (+ its config and
+    =sessionPath=); =skate=, =jqp=, =gum= and the =~/.jq= schema helper (=jq= itself stays);
+    =radeontop= (AMD-only, and =amdgpu_top= already covers it in the host layer); =az-tui=;
+    =guix= (package and GC service); =manix=, =nix-index=, =nix-tree=; =forwardAgent=;
+    all six =nf*= script aliases; and the =cde= alias, which called a nonexistent =e=.
+  - *not an aspect at all* — shells. The login shell is already set at OS level
+    (=legacy-modules/hosts/global/users.nix=) and by =den.batteries.user-shell= in
+    =nix-config=; the old =programs.bash= block was standalone-home-manager-on-Ubuntu
+    scaffolding. In =dotfiles= the shell is now enabled by the =clover= aspect, which is
+    where user facts belong.
+  - *rewritten rather than ported* — =ssh=: the legacy =matchBlocks= + =extraOptions= shape
+    is deprecated at the current home-manager rev, so it uses =programs.ssh.settings= with
+    upstream directive names. Its key-generation oneshot is gone (host keys are ragenix's at
+    G, user keys are the user's).
+  - *=direnv= de-coupled* — it no longer writes into =programs.starship.settings=; starship's
+    =direnv= segment is on by default.
+- *Still open in this phase*: language servers (dev shells — the user has work to do there),
+  =azure= / =kubernetes= / =terraform=, and the scripts/taskfile/dev-shell question (D11).
 - Put every piece through D18's four questions before it lands, and record the verdict next
   to it here, so the next session does not re-litigate it.
 - *Exercise*: an aspect is only "reusable" if it can be consumed by the =tux@igloo= fixture
   as well as by a real host later. That fixture is what makes this phase testable now.
-- *Exit*: the custom packages build (=eca=, =sofka=, =az-tui=) and the session tools are
-  usable in the VM over =ssh=.
+- *Exit*: the custom packages build (=eca=, =sofka=; =az-tui= was dropped in session 6) and the
+  session tools are usable in the VM over =ssh=.
 
 ** Phase D — desktop / session stack
 =niri= first, including the config-assembly design (D7), then kanshi, kanata, stylix
@@ -1049,6 +1090,16 @@ skeleton, is enough.
 | D18 | Porting posture                        | DECIDED: no verbatim ports — re-agree,    | DECIDED|
 |     |                                        | redesign in den terms, check community    |        |
 |     |                                        | projects (e.g. =nixos-hardware=) first    |        |
+|-----+----------------------------------------+------------------------------------------+--------|
+| D19 | Session layer vs repo-owned tooling    | DECIDED: the session layer is what *you*  | DECIDED|
+|     |                                        | invoke. Formatters, linters and language  |        |
+|     |                                        | servers are repo-owned — they belong to   |        |
+|     |                                        | the dev shell / pre-commit of the repo    |        |
+|     |                                        | whose code they check, never to every     |        |
+|     |                                        | machine's profile. Also: an aspect that   |        |
+|     |                                        | only installs a package earns its place   |        |
+|     |                                        | only if a host/user may plausibly not     |        |
+|     |                                        | want it                                  |        |
 |-----+----------------------------------------+------------------------------------------+--------|
 
 * 10. Progress log
@@ -1185,10 +1236,10 @@ Decisions taken:
 
 The build and VM claims in this document are session 3's and were *not* re-run here.
 
-** Session 5 — Phase C starts: =git= and =eca= aspects (staged in =nix-config=)
+** Session 5 — Phase C starts: =git= and =eca= aspects (committed as =949a49a=)
 
-Staged on =migrate-dotfiles=, not committed. =nix flake check --no-build= → =all checks
-passed!=, and both are verified by hand rather than inferred.
+Staged during the session and committed at its end as =949a49a=. =nix flake check --no-build=
+→ =all checks passed!=, and both aspects are verified by hand rather than inferred.
 
 - =modules/git.nix= (new): the generic =git= aspect — =enable=, =init.defaultBranch=,
   =core.askPass= empty, =fetch.prune=/=pruneTags=, two aliases, the global ignore list. No
@@ -1264,6 +1315,103 @@ Decisions taken:
 - D3's seam is now being *rehearsed* rather than argued: namespaces (option 2's shape, with
   a much narrower contract) are what =dotfiles= uses today, so the private repo can adopt
   the same mechanism later without new design work.
+
+** Session 6 — Phase C session layer: =cli=, =direnv=, =ssh= (uncommitted in both repos)
+
+The session started by proposing a batch of aspects and was stopped after the first file:
+nothing may be migrated without sign-off on *whether it should be migrated at all*. The
+review was then done item by item (the verdicts are recorded in §8), which turned out to
+delete far more than it added, and produced D19 — the rule that decides what a reusable
+aspect may hold.
+
+*nix-config= (staged on =migrate-dotfiles=):
+
+|------+--------------------------+-------------------------------------------------------|
+| Step | File                     | What                                                  |
+|------+--------------------------+-------------------------------------------------------|
+| S15  | =modules/cli.nix=          | New: =den.aspects.cli= — the config-free tools        |
+|      |                          | (btop, fd, jq, lm_sensors, ripgrep, yq)               |
+| S16  | =modules/starship.nix=     | New: contributes the prompt config to the *same*      |
+|      |                          | =den.aspects.cli= aspect                             |
+| S17  | =modules/nh.nix=           | =nh= joins =den.aspects.cli=; the file keeps its       |
+|      |                          | per-host/=nh= flake apps                             |
+| S18  | =modules/direnv.nix=       | New: =den.aspects.direnv= — own aspect, because it is  |
+|      |                          | the one item a machine may want off                  |
+| S19  | =modules/ssh.nix=          | New: =den.aspects.ssh= — =settings."*"= + LAN block +  |
+|      |                          | agent, values =mkDefault=                            |
+| S20  | =modules/namespace.nix=    | Publishes =cli=, =direnv=, =ssh= alongside =git=/=eca=  |
+| S21  | =modules/tux.nix=          | =tux= includes all three, so the fixture exercises    |
+|      |                          | them                                                |
+|------+--------------------------+-------------------------------------------------------|
+
+*dotfiles= (unstaged on =den_migration=):
+
+|------+---------------------------------------------+--------------------------------------|
+| Step | File                                        | What                                 |
+|------+---------------------------------------------+--------------------------------------|
+| D1   | =modules/den-aspects.nix=                     | =clover= includes =cli=/=direnv=/=ssh=; |
+|      |                                             | enables =programs.fish=              |
+| D2   | =modules/hosts/belisarius.nix=                | Drops =core=, =programming= and        |
+|      |                                             | =terminal= from the home imports and  |
+|      |                                             | =core=/=guix= from the NixOS ones      |
+| D3   | =modules/roles/devops.nix=                    | Drops the =docker= include            |
+| D4   | =legacy-modules/users/global/default.nix=      | Drops seven module imports           |
+| D5   | =legacy-modules/.../system/core.nix=           | Drops =nix-search-cli= only;           |
+|      |                                             | =sops=/=git-crypt= stay — they are     |
+|      |                                             | still the live mechanism until D2/G  |
+| D6   | 16 files deleted                              | =modules/{core/nix,terminal,direnv,   |
+|      |                                             | go,yaml,docker,guix,project}.nix=,    |
+|      |                                             | =modules/roles/programming.nix=, and  |
+|      |                                             | the legacy =languages/{json,python,   |
+|      |                                             | shell}=, =terminal/{gum,shells,        |
+|      |                                             | starship}=, =tools/ssh= modules        |
+|------+---------------------------------------------+--------------------------------------|
+
+Verification, per D17's three-way rule (the removed code, the new code, and the link):
+
+- =nix flake check --no-build= → =all checks passed!= in *both* repos;
+  =nix build --dry-run .#nixosConfigurations.belisarius.config.system.build.toplevel= exits 0;
+  =nixfmt --check= clean on every changed file.
+- =tux@igloo= =.home.packages= = nh, btop, fd, jq, lm_sensors, ripgrep, yq, starship, direnv,
+  git, eca, fish … (25 entries); =belisarius/clover='s list likewise, with =nix-search-cli=,
+  =radeontop=, =az-tui=, =gopls=, =docker-language-server=, =guix=, =shellcheck= and =jqp= all
+  gone.
+- The rendered =~/.ssh/config= is =Host 192.168.*.*= (no strict checking) followed by
+  =Host *= (=AddKeysToAgent yes=, =Compression yes=) — i.e. the migrated aspect, and the
+  legacy =matchBlocks= is gone; =services.ssh-agent.enable= = true.
+- =programs.fish.enable= = true (moved from the deleted shells module to the =clover=
+  aspect), =programs.starship.settings.time.disabled= = false (rendered from =starship.nix=),
+  =home.sessionVariables.DIRENV_LOG_FORMAT= = =""=.
+- =flake.denful.nixconfig= resolves to =[ classes cli direnv eca git schema ssh ]=, so the
+  namespace publishes the new aspects by name.
+
+Gotchas found (each cost a failed eval):
+
+- *A file-level ={ pkgs, ... }:= in a =nix-config= module is flake-parts' argument, not the
+  aspect's.* An aspect written as =den.aspects.cli.homeManager = { home.packages = with pkgs; … }=
+  (attrset module, =pkgs= from the file header) fails with =attribute 'pkgs' missing=, and
+  the trace points at the HM option rather than the file header. The class module has to be
+  the function: =den.aspects.cli.homeManager = { pkgs, ... }: { … }=.
+- =home-manager='s =programs.ssh.matchBlocks= and =.extraOptions= are deprecated at this rev
+  (both warn); =programs.ssh.settings= takes upstream directive names. Its type is
+  =dagOf (submodule …)=, i.e. =attrsOf=, so blocks merge *recursively*: adding a directive to
+  =settings."*"= from another module merges into this aspect's block, and overriding one of
+  its values needs a plain definition only because the aspect uses =lib.mkDefault=.
+  =Host *= is always rendered last, which is the order OpenSSH's first-value-wins needs.
+
+Decisions taken:
+
+- *D19* (new): session layer = what you invoke; formatters, linters and language servers are
+  repo-owned. Consequences recorded in §8: language servers leave the profile entirely and
+  come back as dev shells; =user-shell= batteries already own the shell, so there is no shell
+  aspect; a package-only aspect survives review only if a host/user may plausibly not want it.
+- The six =nf*= aliases are cut rather than mapped onto =nh=, so D11's "port / replace / drop"
+  is now "drop" for the aliases specifically; the scripts themselves are untouched and still
+  work for anyone invoking them directly.
+- =az-tui= is dropped rather than parked in the =azure= aspect: nothing referenced it.
+- =guix= is removed outright (package and the weekly GC service).
+- =sops= and =git-crypt= deliberately *stay* in =dotfiles= — they are still the live
+  boot-time mechanism on =belisarius=; they die with D2/D15 at G, not here.
 
 * 11. How this inventory was produced
 

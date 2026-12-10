@@ -2,8 +2,7 @@
 {
   home.packages = with pkgs; [
     age
-    git-crypt # Secrets management
-    nix-search-cli
+    git-crypt
     sops
     ssh-to-age
   ];

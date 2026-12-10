@@ -4,21 +4,14 @@
   ./browsers/firefox/default.nix
   ./development/git/default.nix
   ./editors/emacs/packages.nix
-  ./languages/json/default.nix
-  ./languages/python/default.nix
-  ./languages/shell/default.nix
   ./options.nix
   ./system/core.nix
   ./system/fonts.nix
   ./system/nix.nix
   ./system/search.nix
   ./system/xdg.nix
-  ./terminal/gum/default.nix
   ./terminal/kitty/default.nix
-  ./terminal/shells/default.nix
-  ./terminal/starship/default.nix
   ./tools/kanata/default.nix
-  ./tools/ssh/default.nix
   ./window-manager/general-utils/default.nix
   ./window-manager/kanshi/default.nix
   ./window-manager/niri/default.nix

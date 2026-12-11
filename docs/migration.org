@@ -8,11 +8,13 @@ Living document. Deliberately kept in =dotfiles= (the repo being retired) and *n
 history.
 
 Current state: Phase A is done and committed in =dotfiles=; the boot-time secrets layer is
-done and committed in =nix-config= (=migrate-dotfiles=, =6dbe8be=), and session 5 added the
-=git= / =eca= aspects on top of it (=949a49a=). Session 6 added the session-layer aspects
-(=cli=, =direnv=, =ssh=) and is *uncommitted in both repos*. D0–D2, D4–D5, D10, D15–D19 are
-settled; D3, D7–D9 and D11–D14 are open. =flake.lock= still has no =ragenix= entry,
-deliberately: no host includes that mechanism yet.
+done and committed in =nix-config= (=migrate-dotfiles=, =6dbe8be=); session 5 added the
+=git= / =eca= aspects on top of it (=949a49a=); and session 6 added the session-layer
+aspects (=cli=, =direnv=, =ssh=) and is committed in *both* repos — =8455675= in
+=nix-config= and =ff3eb4c= in =dotfiles=, the first session whose consumption side was
+committed as well. Both trees are clean. Settled: D0–D2, D4–D6, D10, D15–D19; open: D3,
+D7–D9 and D11–D14. =flake.lock= still has no =ragenix= entry, deliberately: no host
+includes that mechanism yet.
 
 Session 4 changed the *order* and the *posture*, not any mechanism. Hosts are now the last
 thing to migrate (D17) so =dotfiles= keeps building and stays in daily use throughout, and
@@ -28,14 +30,16 @@ This assumes nothing but this document has been read.
 - *Target repo*: =~/src/fourleafclover--nix-config__home__code= — bare, and note that
   earlier revisions of this document wrote that path with a trailing =`=`=, which does not
   exist. =main= is at =f30dca7= and must stay clean. Migration work happens in the
-  worktree =…/.git_dotfiles-migration= on branch =migrate-dotfiles=. Three other worktrees
-  (=.git_main=, =…-import=, =…-port=) share the same git dir; leave them alone.
-- *State on disk now*: two uncommitted changesets. In =nix-config= on =migrate-dotfiles=
-  (=949a49a=, one commit ahead of =main=) the six session-layer aspects of session 6 are
-  staged: =modules/{cli,starship,direnv,ssh}.nix= are new, =modules/{nh,namespace,tux}.nix=
-  are edited. In =dotfiles= on =den_migration= the consumption is unstaged: =clover=
-  includes the new aspects, and sixteen module files are deleted (see §10). Both trees
-  evaluate.
+  worktree =…/.git_dotfiles-migration= on branch =migrate-dotfiles=, now *two* commits
+  ahead of =main= (=949a49a=, =8455675=). Three other worktrees (=.git_main=, =…-import=,
+  =…-port=) share the same git dir; leave them alone.
+- *State on disk now*: both repos are clean and committed. =nix-config= on =migrate-dotfiles=
+  is at =8455675=, which adds the six session-layer aspects of session 6
+  (=modules/{cli,starship,direnv,ssh}.nix= new, =modules/{nh,namespace,tux}.nix= edited);
+  =dotfiles= on =den_migration= is at =ff3eb4c=, the consumption of them: =clover= includes
+  the new aspects, and sixteen module files are deleted (see §10). Nothing is staged or
+  unstaged in either tree — a later session that finds otherwise has new work in front of
+  it, not session 6's leftovers.
 - *It evaluates* (session 6): =nix flake check --no-build= → =all checks passed!= in *both*
   repos, and =nix build --dry-run .#nixosConfigurations.belisarius.config.system.build.toplevel=
   exits 0. Verified by hand, not inferred: the rendered =~/.ssh/config= (=Host 192.168.*.*=
@@ -1316,7 +1320,7 @@ Decisions taken:
   a much narrower contract) are what =dotfiles= uses today, so the private repo can adopt
   the same mechanism later without new design work.
 
-** Session 6 — Phase C session layer: =cli=, =direnv=, =ssh= (uncommitted in both repos)
+** Session 6 — Phase C session layer: =cli=, =direnv=, =ssh= (committed: =8455675= + =ff3eb4c=)
 
 The session started by proposing a batch of aspects and was stopped after the first file:
 nothing may be migrated without sign-off on *whether it should be migrated at all*. The
@@ -1324,7 +1328,7 @@ review was then done item by item (the verdicts are recorded in §8), which turn
 delete far more than it added, and produced D19 — the rule that decides what a reusable
 aspect may hold.
 
-*nix-config= (staged on =migrate-dotfiles=):
+*nix-config= (committed as =8455675= on =migrate-dotfiles=):
 
 |------+--------------------------+-------------------------------------------------------|
 | Step | File                     | What                                                  |
@@ -1344,22 +1348,23 @@ aspect may hold.
 |      |                          | them                                                |
 |------+--------------------------+-------------------------------------------------------|
 
-*dotfiles= (unstaged on =den_migration=):
+*dotfiles= (committed as =ff3eb4c= on =den_migration=; the step numbering continues across
+both tables, so a step label can't be misread as a decision id):
 
 |------+---------------------------------------------+--------------------------------------|
 | Step | File                                        | What                                 |
 |------+---------------------------------------------+--------------------------------------|
-| D1   | =modules/den-aspects.nix=                     | =clover= includes =cli=/=direnv=/=ssh=; |
+| S22  | =modules/den-aspects.nix=                     | =clover= includes =cli=/=direnv=/=ssh=; |
 |      |                                             | enables =programs.fish=              |
-| D2   | =modules/hosts/belisarius.nix=                | Drops =core=, =programming= and        |
+| S23  | =modules/hosts/belisarius.nix=                | Drops =core=, =programming= and        |
 |      |                                             | =terminal= from the home imports and  |
 |      |                                             | =core=/=guix= from the NixOS ones      |
-| D3   | =modules/roles/devops.nix=                    | Drops the =docker= include            |
-| D4   | =legacy-modules/users/global/default.nix=      | Drops seven module imports           |
-| D5   | =legacy-modules/.../system/core.nix=           | Drops =nix-search-cli= only;           |
+| S24  | =modules/roles/devops.nix=                    | Drops the =docker= include            |
+| S25  | =legacy-modules/users/global/default.nix=      | Drops seven module imports           |
+| S26  | =legacy-modules/.../system/core.nix=           | Drops =nix-search-cli= only;           |
 |      |                                             | =sops=/=git-crypt= stay — they are     |
 |      |                                             | still the live mechanism until D2/G  |
-| D6   | 16 files deleted                              | =modules/{core/nix,terminal,direnv,   |
+| S27  | 16 files deleted                              | =modules/{core/nix,terminal,direnv,   |
 |      |                                             | go,yaml,docker,guix,project}.nix=,    |
 |      |                                             | =modules/roles/programming.nix=, and  |
 |      |                                             | the legacy =languages/{json,python,   |

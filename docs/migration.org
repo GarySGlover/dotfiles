@@ -14,11 +14,12 @@ aspects (=cli=, =direnv=, =ssh=) and is committed in *both* repos — =8455675= 
 =nix-config= and =ff3eb4c= in =dotfiles=, the first session whose consumption side was
 committed as well. Session 7 closed Phase C's remainder — =kubernetes=, =azure=,
 =terraform= and the =devops= composition — and settled D11, so =devops= work no longer
-migrates anything beyond the language servers parked on dev shells. Settled: D0–D2, D4–D6,
-D10, D11, D15–D19; open: D3, D7–D9 and D12–D14. =flake.lock= now carries =ragenix= (and
-its =rust-overlay=) as a side effect of session 7's =write-flake=: the input is declared in
-=modules/secrets/ragenix.nix=, so it gets regenerated into =flake.nix= as soon as that runs.
-Nothing includes the mechanism yet, so it stays unexercised.
+migrates anything beyond the language servers parked on dev shells; like session 6 it is
+committed on both sides (=3b00add= in =nix-config=, =887a9f2= in =dotfiles=). Settled: D0–D2,
+D4–D6, D10, D11, D15–D19; open: D3, D7–D9 and D12–D14. =flake.lock= now carries =ragenix=
+(and its =rust-overlay=) as a side effect of session 7's =write-flake=: the input is
+declared in =modules/secrets/ragenix.nix=, so it gets regenerated into =flake.nix= as soon
+as that runs. Nothing includes the mechanism yet, so it stays unexercised.
 
 Session 4 changed the *order* and the *posture*, not any mechanism. Hosts are now the last
 thing to migrate (D17) so =dotfiles= keeps building and stays in daily use throughout, and
@@ -34,17 +35,13 @@ This assumes nothing but this document has been read.
 - *Target repo*: =~/src/fourleafclover--nix-config__home__code= — bare, and note that
   earlier revisions of this document wrote that path with a trailing =`=`=, which does not
   exist. =main= is at =f30dca7= and must stay clean. Migration work happens in the
-  worktree =…/.git_dotfiles-migration= on branch =migrate-dotfiles=, now *two* commits
-  ahead of =main= (=949a49a=, =8455675=). Three other worktrees (=.git_main=, =…-import=,
-  =…-port=) share the same git dir; leave them alone.
-- *State on disk now*: *session 7 is uncommitted in both trees* (=nix-config= on
-  =migrate-dotfiles=: four new aspect modules plus edits to =namespace.nix=, =tux.nix=,
-  =nixpkgs-overlays.nix=, =emacs/core.nix=, =flake.nix=/=flake.lock= and two doc pages;
-  =dotfiles= on =den_migration=: =clover= includes =nixconfig.devops=, =belisarius= drops
-  the old =devops= home import, four module files are deleted, =flake.nix=/=flake.lock=
-  lose the =wrappers= input). The last commits are session 6's: =8455675= in =nix-config=
-  and =ff3eb4c= in =dotfiles=. A later session that finds more than this has new work in
-  front of it.
+  worktree =…/.git_dotfiles-migration= on branch =migrate-dotfiles=, now *four* commits
+  ahead of =main= (=6dbe8be=, =949a49a=, =8455675=, =3b00add=; =git rev-list --count
+  main..HEAD= is the check). Three other worktrees (=.git_main=, =…-import=, =…-port=)
+  share the same git dir; leave them alone.
+- *State on disk now*: both trees are clean. Sessions 6 and 7 are committed on both
+  sides — session 7 as =3b00add= in =nix-config= and =887a9f2= in =dotfiles=. A later
+  session that finds anything uncommitted has new work in front of it.
 - *It evaluates* (session 6): =nix flake check --no-build= → =all checks passed!= in *both*
   repos, and =nix build --dry-run .#nixosConfigurations.belisarius.config.system.build.toplevel=
   exits 0. Verified by hand, not inferred: the rendered =~/.ssh/config= (=Host 192.168.*.*=
@@ -1461,7 +1458,7 @@ Decisions taken:
 - =sops= and =git-crypt= deliberately *stay* in =dotfiles= — they are still the live
   boot-time mechanism on =belisarius=; they die with D2/D15 at G, not here.
 
-** Session 7 — Phase C closes: =kubernetes=, =azure=, =terraform=, =devops=, and D11
+** Session 7 — Phase C closes: =kubernetes=, =azure=, =terraform=, =devops=, and D11 (committed: =3b00add= + =887a9f2=)
 
 The review came first again: the five remaining subjects were put through D18's four
 questions and signed off item by item before any code was written. Six calls were needed —
@@ -1471,7 +1468,7 @@ literal in the public aspect for now, the =bkt= wrapper is dropped pending a ret
 whether the problem it worked around is still there, and nothing from =scripts=/=taskfile=/
 dev shells migrates.
 
-*nix-config= (on =migrate-dotfiles=):
+*nix-config= (committed as =3b00add= on =migrate-dotfiles=):
 
 |------+------------------------------+---------------------------------------------------|
 | Step | File                         | What                                              |
@@ -1500,7 +1497,10 @@ dev shells migrates.
 |      | =docs/architecture.org=       | documented as a composition                        |
 |------+------------------------------+---------------------------------------------------|
 
-*dotfiles= (on =den_migration=):
+The commit also carries =modules/checks.nix= (the =typos= allowlist) and the generated
+=.pre-commit-config.yaml= symlink, which moves whenever the hook config does.
+
+*dotfiles= (committed as =887a9f2= on =den_migration=):
 
 |------+---------------------------------------+--------------------------------------|
 | Step | File                                  | What                                 |
@@ -1526,6 +1526,11 @@ Verification:
   installed); =programs.k9s.enable= = true; =~/.terraformrc= is in both home closures.
 - =flake.denful.nixconfig= resolves with the four new names, so the namespace publishes
   them.
+- After the commit-time hook fixes, =dotfiles= was re-pointed at the committed tree
+  (=nix flake update fourleafclover-nix-config=) and still reports =all checks passed!=, so
+  the fixes — an unused pattern, =_:= and a =typos= allowlist — disturb nothing on the
+  consumed side. That check also hit the GC'd =base16-schemes= =.drv= again (see the
+  gotcha below) and needed the same realise-the-package fix.
 
 Gotchas found (each cost a failed eval or a false alarm):
 
@@ -1551,6 +1556,23 @@ Gotchas found (each cost a failed eval or a false alarm):
   aspect's own contribution does reach home-manager =pkgs= (=pkgs.sofka= resolves for
   =tux=), but a consumer with =useGlobalPkgs = true= can only get it from the flake
   overlay, since home-manager disables its =nixpkgs= options in that mode.
+
+Three more found while committing, all by the pre-commit hooks:
+
+- *An attribute path on the left of a definition never reads its prefix.* Binding
+  =den.aspects.x.y= defines =den= as a top-level attribute of the module, so
+  ={ den, ... }:= in =modules/terraform.nix= was unused (deadnix failed the commit), while
+  =azure.nix= and =devops.nix= do read it — inside =includes= lists, where it is a value.
+  Confirmed by evaluating a module body of the same shape: it yields a set with a top-level
+  =den= attribute rather than an undefined-variable error.
+- *An empty module pattern is =_=, not ={ ... }=*: statix's =W:10= rejects the latter, so a
+  module that only writes attribute paths starts =_: { … }=.
+- *=typos= needed =aks= allowlisted*, for the Azure extension name. =modules/checks.nix= is
+  both the source of the typos config and a file the hook checks, so the bare binary (no
+  generated config) flags its own allowlist — run the hook or the dev shell's =pre-commit=,
+  not =nix run nixpkgs#typos=. Separately, entering the dev shell while =core.hooksPath= is
+  set outside the worktree makes git-hooks *remove* the installed hook and refuse to install
+  its own; =prek install --force= from inside the shell restores it.
 
 Decisions taken:
 

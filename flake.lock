@@ -350,8 +350,8 @@
         "sofka": "sofka"
       },
       "locked": {
-        "lastModified": 1797021396,
-        "narHash": "sha256-0K8ynxnq5/CXKe4f8bfv6YVYEsjKip52biOz9La9q04=",
+        "lastModified": 1797098955,
+        "narHash": "sha256-NiKROZAgLWRtKe8GNMbTwiUlBo8UQbtrAdeuywDdoZI=",
         "path": "/home/clover/src/fourleafclover--nix-config__home__code/.git_dotfiles-migration",
         "type": "path"
       },

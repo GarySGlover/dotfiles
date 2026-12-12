@@ -21,6 +21,7 @@ in
   den.aspects.clover = {
     includes = [
       nixconfig.cli
+      nixconfig.devops
       nixconfig.direnv
       nixconfig.git
       nixconfig.ssh

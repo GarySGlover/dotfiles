@@ -31,10 +31,10 @@ in
       wl-clipboard
       wtype
 
-      # NOTE: no `azure-cli` here on purpose. The azure aspect
-      # (`modules/azure.nix`) installs a single wrapped `azure-cli` with all the
-      # extensions; adding a second, differently-configured one here makes
-      # `buildEnv` fail on conflicting Python `site-packages`/`__pycache__` paths.
+      # NOTE: no `azure-cli` here on purpose. The `azure` aspect from
+      # `nix-config` installs a single `azure-cli` with all the extensions;
+      # adding a second, differently-configured one here makes `buildEnv` fail
+      # on conflicting Python `site-packages`/`__pycache__` paths.
     ];
 
     home.file = {

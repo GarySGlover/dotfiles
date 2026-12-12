@@ -9,12 +9,16 @@ history.
 
 Current state: Phase A is done and committed in =dotfiles=; the boot-time secrets layer is
 done and committed in =nix-config= (=migrate-dotfiles=, =6dbe8be=); session 5 added the
-=git= / =eca= aspects on top of it (=949a49a=); and session 6 added the session-layer
+=git= / =eca= aspects on top of it (=949a49a=); session 6 added the session-layer
 aspects (=cli=, =direnv=, =ssh=) and is committed in *both* repos — =8455675= in
 =nix-config= and =ff3eb4c= in =dotfiles=, the first session whose consumption side was
-committed as well. Both trees are clean. Settled: D0–D2, D4–D6, D10, D15–D19; open: D3,
-D7–D9 and D11–D14. =flake.lock= still has no =ragenix= entry, deliberately: no host
-includes that mechanism yet.
+committed as well. Session 7 closed Phase C's remainder — =kubernetes=, =azure=,
+=terraform= and the =devops= composition — and settled D11, so =devops= work no longer
+migrates anything beyond the language servers parked on dev shells. Settled: D0–D2, D4–D6,
+D10, D11, D15–D19; open: D3, D7–D9 and D12–D14. =flake.lock= now carries =ragenix= (and
+its =rust-overlay=) as a side effect of session 7's =write-flake=: the input is declared in
+=modules/secrets/ragenix.nix=, so it gets regenerated into =flake.nix= as soon as that runs.
+Nothing includes the mechanism yet, so it stays unexercised.
 
 Session 4 changed the *order* and the *posture*, not any mechanism. Hosts are now the last
 thing to migrate (D17) so =dotfiles= keeps building and stays in daily use throughout, and
@@ -33,13 +37,14 @@ This assumes nothing but this document has been read.
   worktree =…/.git_dotfiles-migration= on branch =migrate-dotfiles=, now *two* commits
   ahead of =main= (=949a49a=, =8455675=). Three other worktrees (=.git_main=, =…-import=,
   =…-port=) share the same git dir; leave them alone.
-- *State on disk now*: both repos are clean and committed. =nix-config= on =migrate-dotfiles=
-  is at =8455675=, which adds the six session-layer aspects of session 6
-  (=modules/{cli,starship,direnv,ssh}.nix= new, =modules/{nh,namespace,tux}.nix= edited);
-  =dotfiles= on =den_migration= is at =ff3eb4c=, the consumption of them: =clover= includes
-  the new aspects, and sixteen module files are deleted (see §10). Nothing is staged or
-  unstaged in either tree — a later session that finds otherwise has new work in front of
-  it, not session 6's leftovers.
+- *State on disk now*: *session 7 is uncommitted in both trees* (=nix-config= on
+  =migrate-dotfiles=: four new aspect modules plus edits to =namespace.nix=, =tux.nix=,
+  =nixpkgs-overlays.nix=, =emacs/core.nix=, =flake.nix=/=flake.lock= and two doc pages;
+  =dotfiles= on =den_migration=: =clover= includes =nixconfig.devops=, =belisarius= drops
+  the old =devops= home import, four module files are deleted, =flake.nix=/=flake.lock=
+  lose the =wrappers= input). The last commits are session 6's: =8455675= in =nix-config=
+  and =ff3eb4c= in =dotfiles=. A later session that finds more than this has new work in
+  front of it.
 - *It evaluates* (session 6): =nix flake check --no-build= → =all checks passed!= in *both*
   repos, and =nix build --dry-run .#nixosConfigurations.belisarius.config.system.build.toplevel=
   exits 0. Verified by hand, not inferred: the rendered =~/.ssh/config= (=Host 192.168.*.*=
@@ -48,9 +53,10 @@ This assumes nothing but this document has been read.
   including =nh=, =btop=, =fd=, =jq=, =lm_sensors=, =ripgrep=, =yq=, =starship=, =direnv=,
   =git=, =eca=, =fish=) and =belisarius/clover=. §10 has the full verification for each
   session.
-- *Next task*: finish Phase C (§8). Language servers are parked on dev shells (the user has
-  design work there); =azure= / =kubernetes= / =terraform= and the scripts/taskfile question
-  (D11) are what remains, then aspect composition (the =roles/= rewrite).
+- *Next task*: Phase D (§8) — =niri= and the config-assembly decision (D7), then kanshi,
+  kanata, stylix (hazards 1 & 2), audio/video/gui, kitty, browsers. Phase C is complete
+  except the language servers, which stay parked on dev shells until the user has done that
+  design work.
 - *Trap found session 6*: in a =nix-config= module, a file-level ={ pkgs, ... }:= argument is
   the *flake-parts* module's argument — flake-parts has no =pkgs=, so an aspect written as
   =den.aspects.x.homeManager = { home.packages = with pkgs; … }= (attrset, not function)
@@ -58,9 +64,9 @@ This assumes nothing but this document has been read.
   =den.aspects.x.homeManager = { pkgs, ... }: { … }=.
 - *Hosts, when they come* (Phase G): =belisarius= only (D6), and no verbatim
   =hardware-configuration.nix= — =github:NixOS/nixos-hardware= plus reviewed machine
-  settings (D18). That step is also where a host first includes =secrets-ragenix=, so
-  =nix run .#write-flake= finally pulls the input in and the first real =.age= file is
-  committed. *Trap found session 4*: =modules/tux.nix= already sets
+  settings (D18). That step is also where a host first includes =secrets-ragenix= and the
+  first real =.age= file is committed (the input itself is already locked — see §Status).
+  *Trap found session 4*: =modules/tux.nix= already sets
   =age.secrets.tux-password.file = ../secrets/tux-password.age=, and =nix-config= has no
   =secrets/= directory at all — that path is inert only because no host includes the
   ragenix aspect, and forcing it is exactly §2.4's "missing ciphertext" eval failure.
@@ -750,11 +756,11 @@ keep/drop decision — several look superseded by a different approach):
 |                                     | update,repl,build-livecd}.sh=, =nix-cleanup.sh=, |
 |                                     | =nix-trim-generations.sh=,                      |
 |                                     | =generate_host_age_key.sh=,                     |
-|                                     | =git-crypt-unlock.sh=. Mostly superseded by      |
-|                                     | =nh=, but the fish aliases point at              |
-|                                     | =~/dotfiles/scripts/= — they need rewriting      |
-|                                     | either way (D11)                                |
-| =taskfile.dist.yaml=                 | check / update / nixos-{test,switch,boot} (D11) |
+|                                     | =git-crypt-unlock.sh=. Superseded by =nh= and    |
+|                                     | plain =nix flake= commands (D11) — nothing to     |
+|                                     | migrate; they stay until the host flips           |
+| =taskfile.dist.yaml=                 | check / update / nixos-{test,switch,boot}. The   |
+|                                     | daily build path, so it stays until cutover (D11) |
 | =.pre-commit-config.yaml=            | superseded by =nix-config/modules/checks.nix=    |
 | =.editorconfig=, =.yamlfmt=,          | formatting config; keep or drop (D11)           |
 | =.taskrc.yaml=, =.gitattributes=      |                                                |
@@ -959,9 +965,10 @@ anything only a real host has (boot, kernel, host keys) is Phase G.
   identifiers, each reviewed like everything else.
 - *Landed*: session 5 — =git= and =eca= (package half only; its provider config still waits
   on the session-secrets step). Session 6 — =cli= (=btop=, =fd=, =jq=, =lm_sensors=,
-  =ripgrep=, =yq=, =nh=, =starship=), =direnv= and =ssh=. All are exercised by the
-  =tux@igloo= fixture and consumed by =dotfiles=; each is described per aspect in the
-  target repo's =docs/modules.org=, which is the new home for "how to use an aspect".
+  =ripgrep=, =yq=, =nh=, =starship=), =direnv= and =ssh=. Session 7 — =kubernetes=,
+  =azure=, =terraform= and =devops=. All are exercised by the =tux@igloo= fixture and
+  consumed by =dotfiles=; each is described per aspect in the target repo's
+  =docs/modules.org=, which is the new home for "how to use an aspect".
 - *Verdicts recorded in session 6* (D18 applied item by item, signed off before any code was
   written — see D19 for the rule that fell out of it):
   - *dropped outright* — =deadnix=, =nixfmt=, =nixd=, =gopls=, =yaml-language-server=,
@@ -981,8 +988,40 @@ anything only a real host has (boot, kernel, host keys) is Phase G.
     G, user keys are the user's).
   - *=direnv= de-coupled* — it no longer writes into =programs.starship.settings=; starship's
     =direnv= segment is on by default.
-- *Still open in this phase*: language servers (dev shells — the user has work to do there),
-  =azure= / =kubernetes= / =terraform=, and the scripts/taskfile/dev-shell question (D11).
+- *Verdicts recorded in session 7* (=azure= / =kubernetes= / =terraform= / scripts, signed
+  off item by item before any code was written):
+  - *rewritten, not ported* — all four aspects. Both custom options
+    (=kubernetes.includeKubelogin=, =azure-cli.extensions=) and their =mkIf=/=mkMerge= are
+    gone: =den.aspects.azure= simply *includes* =den.aspects.kubernetes= and adds
+    =kubelogin=, and the extension list is a literal in =modules/azure.nix=. =devops= is a
+    composition aspect =includes = [ azure kubernetes terraform ]=, replacing the
+    flake-aspects =roles/devops.nix=.
+  - *already maintained elsewhere* (D18 q4, the clearest win) — =sofka=. The local
+    =rustPlatform= derivation (version 0.31.8, ~50 lines of build fixes) is deleted:
+    upstream now carries =flake.nix= + =package.nix= (crane) + a home-manager module, so
+    the package arrives as =flake-file.inputs.sofka= (0.44.1) through an overlay
+    contribution, and the flake publishes =packages.<system>.sofka= for =nix run .#sofka=.
+  - *dropped outright* — =helm-dashboard= (sofka covers it), =terraform-ls= (D19: repo-owned
+    language server), the empty =niri.configFiles.terraform= stub, the =bkt= token-cache
+    wrapper around =az account get-access-token= (it needed the =lassulus/wrappers= input;
+    the user is retesting whether plain =azure-cli= still has the problem it worked
+    around), and the two dead attribute names it carried
+    (=AZURE_CORE_ONLY_SHOW_ERRORS=, a misspelled =AUZRE_CORE_COLLECT_TELEMETRY= — the
+    wrapper was the only consumer).
+  - *reconfigured* (D18 q3) — the terraform cache. =dotfiles= wrote
+    =~/.config/terraform/terraformrc= and nothing ever exported =TF_CLI_CONFIG_FILE=, so on
+    =belisarius= the plugin cache was configured but never read (only the =tux= fixture set
+    the variable). The aspect writes =~/.terraformrc=, terraform's default path, so no
+    environment variable is needed anywhere.
+  - *nothing to migrate* (D11) — =scripts/= (13 files), =taskfile.dist.yaml= and both dev
+    shells. =nh= covers rebuild/boot/test/clean, =nix flake update=/=check= are one-liners,
+    git-crypt and the host-age-key script die with D2/D15, and =devShells.default= is
+    superseded by this repo's =modules/checks.nix=. The =azureDevops= shell is work-shaped
+    and belongs to the private repo. *All of it stays in =dotfiles= until the host flips* —
+    =task nixos-test= / =task nixos-switch= are how the system is built today, and
+    =dotfiles/.envrc= runs =use flake=.
+- *Still open in this phase*: language servers only (dev shells — the user has work to do
+  there). Everything else in the C table has landed or been dropped.
 - Put every piece through D18's four questions before it lands, and record the verdict next
   to it here, so the next session does not re-litigate it.
 - *Exercise*: an aspect is only "reusable" if it can be consumed by the =tux@igloo= fixture
@@ -1072,8 +1111,12 @@ skeleton, is enough.
 | D9  | AI tooling                            | =eca= only, or keep =gptel*= too          | OPEN   |
 | D10 | =modules.org= tangle workflow           | abandoned; org deleted, generated markers | DECIDED|
 |     |                                        | stripped, files are plain .nix now       |        |
-| D11 | Scripts / taskfile / dev shells        | port, replace with =nh=+pre-commit, or    | OPEN   |
-|     |                                        | drop                                     |        |
+| D11 | Scripts / taskfile / dev shells        | DECIDED: port nothing — =nh=, =pre-commit= | DECIDED|
+|     |                                        | and plain =nix flake= commands cover them. |        |
+|     |                                        | =dotfiles= keeps its copies (and both dev  |        |
+|     |                                        | shells) until the host flips, because      |        |
+|     |                                        | =task nixos-{test,switch}= and =use flake=  |        |
+|     |                                        | are how the system is built meanwhile      |        |
 | D12 | State versions                         | bump to 25.11 now vs at cutover          | OPEN   |
 | D13 | Keep =homeConfigurations= standalone     | as =den.homes= / drop (=cornaith= is gone)  | OPEN   |
 |     | work home                              | drop                                     |        |
@@ -1417,6 +1460,113 @@ Decisions taken:
 - =guix= is removed outright (package and the weekly GC service).
 - =sops= and =git-crypt= deliberately *stay* in =dotfiles= — they are still the live
   boot-time mechanism on =belisarius=; they die with D2/D15 at G, not here.
+
+** Session 7 — Phase C closes: =kubernetes=, =azure=, =terraform=, =devops=, and D11
+
+The review came first again: the five remaining subjects were put through D18's four
+questions and signed off item by item before any code was written. Six calls were needed —
+=k9s= stays alongside =sofka= (shared tooling, not personal preference), =helm-dashboard=
+goes, =kubelogin= folds into =azure= instead of being an option, the extension list stays
+literal in the public aspect for now, the =bkt= wrapper is dropped pending a retest of
+whether the problem it worked around is still there, and nothing from =scripts=/=taskfile=/
+dev shells migrates.
+
+*nix-config= (on =migrate-dotfiles=):
+
+|------+------------------------------+---------------------------------------------------|
+| Step | File                         | What                                              |
+|------+------------------------------+---------------------------------------------------|
+| S28  | =modules/kubernetes.nix=      | New: =den.aspects.kubernetes= — =kubectl=,          |
+|      |                              | =kubernetes-helm=, =programs.k9s=, =sofka=. Also    |
+|      |                              | declares =flake-file.inputs.sofka=, contributes     |
+|      |                              | the =sofka= overlay to the aspect, and publishes   |
+|      |                              | =overlays.sofka= + =packages.<system>.sofka=        |
+| S29  | =modules/azure.nix=           | New: =den.aspects.azure= — includes =kubernetes=,  |
+|      |                              | installs =azure-cli.withExtensions= (four generic  |
+|      |                              | extensions) and =kubelogin=                        |
+| S30  | =modules/terraform.nix=       | New: writes =~/.terraformrc= with                 |
+|      |                              | =plugin_cache_dir=, creates that directory in      |
+|      |                              | home activation                                    |
+| S31  | =modules/devops.nix=          | New: composition — =includes = [ azure kubernetes  |
+|      |                              | terraform ]=                                       |
+| S32  | =modules/nixpkgs-overlays.nix= | =flake.overlays.default= now composes             |
+|      |                              | =overlays.emacs= and =overlays.sofka=              |
+| S33  | =modules/emacs/core.nix=      | =flake.overlays.default= → =flake.overlays.emacs=   |
+| S34  | =modules/namespace.nix=       | Publishes =kubernetes=, =azure=, =terraform=,        |
+|      |                              | =devops=                                           |
+| S35  | =modules/tux.nix=             | Fixture includes =devops=; drops the now-pointless  |
+|      |                              | =TF_CLI_CONFIG_FILE= session variable              |
+| S36  | =docs/modules.org=,           | Four new aspect sections; =overlays.default=        |
+|      | =docs/architecture.org=       | documented as a composition                        |
+|------+------------------------------+---------------------------------------------------|
+
+*dotfiles= (on =den_migration=):
+
+|------+---------------------------------------+--------------------------------------|
+| Step | File                                  | What                                 |
+|------+---------------------------------------+--------------------------------------|
+| S37  | =modules/den-aspects.nix=               | =clover= includes =nixconfig.devops=   |
+| S38  | =modules/hosts/belisarius.nix=          | Drops =devops= from the home imports |
+| S39  | 4 files deleted                        | =modules/{azure,kubernetes,          |
+|      |                                       | terraform}.nix=,                     |
+|      |                                       | =modules/roles/devops.nix=           |
+| S40  | =flake.nix=                             | Drops the unused =wrappers= input     |
+|------+---------------------------------------+--------------------------------------|
+
+Verification:
+
+- =nix flake check --no-build= → =all checks passed!= in *both* repos;
+  =nix build --dry-run .#nixosConfigurations.belisarius.config.system.build.toplevel= exits 0;
+  =nixfmt --check= clean on every changed file.
+- =packages.x86_64-linux.sofka= = 0.44.1 (=nix build --dry-run .#sofka= resolves), and
+  =nix flake check= now prints =checking derivation packages.x86_64-linux.sofka=.
+- =tux@igloo= and =belisarius/clover= =.home.packages= both contain
+  =kubectl, kubernetes-helm, sofka, azure-cli, kubelogin, k9s= and no longer contain
+  =helm-dashboard= or =terraform-ls= (nor =terraform=, which the old aspect never
+  installed); =programs.k9s.enable= = true; =~/.terraformrc= is in both home closures.
+- =flake.denful.nixconfig= resolves with the four new names, so the namespace publishes
+  them.
+
+Gotchas found (each cost a failed eval or a false alarm):
+
+- *A =path:= flake input is locked by =narHash=* — the documented trap from session 5, hit
+  again: dotfiles read =nixconfig.devops= as missing until
+  =nix flake update fourleafclover-nix-config= was run.
+- *=inputs.crane.inputs.nixpkgs.follows= is wrong for sofka* — crane has no =nixpkgs=
+  input, so nix warns =input 'sofka/crane' has an override for a non-existent input
+  'nixpkgs'= on every command. Only =nixpkgs= and =home-manager= can be followed.
+- *A GC'd =.drv= looks exactly like a config regression*: after =nix flake update=,
+  =nix flake check --no-build= in =dotfiles= failed with
+  =path '/nix/store/…-base16-schemes-….drv' is not valid= while evaluating the firefox
+  profiles. The cause was stylix/base16 doing IFD on a store path whose =.drv= the weekly
+  GC had collected, not anything this session changed; realising the package
+  (=nix build --impure --expr '… .base16-schemes'= at the pinned nixpkgs) fixed it.
+  =--option eval-cache false= did not help, so the eval cache was not the problem.
+- *=git worktree add= fails in =dotfiles=* (the git-crypt smudge filter cannot decrypt
+  =secrets/clover-secrets.nix= in a fresh checkout), so "evaluate HEAD for comparison" is
+  not available there — it is in =nix-config=.
+- *=flake.overlays.default= cannot contain aspect =nixpkgs-overlays=*: those are evaluated
+  per host and may depend on host-collected values. Packages an external consumer needs
+  are therefore published as =overlays.<name>=, and =default= composes them. In-repo, the
+  aspect's own contribution does reach home-manager =pkgs= (=pkgs.sofka= resolves for
+  =tux=), but a consumer with =useGlobalPkgs = true= can only get it from the flake
+  overlay, since home-manager disables its =nixpkgs= options in that mode.
+
+Decisions taken:
+
+- *D11 settled*: nothing from =scripts/=, =taskfile.dist.yaml= or the two dev shells
+  migrates. =nh= (already an aspect), =pre-commit= and plain =nix flake= commands cover
+  all of it, and =devShells.default= here supersedes =dotfiles='. All of it stays in
+  =dotfiles= until the host flips, because =task nixos-{test,switch}= and =use flake= are
+  the daily build path.
+- *D5 re-read for =azure-cli= extensions*: the four in use (=aks-preview=, =azure-devops=,
+  =quota=, =subscription=) are generic Microsoft extension names rather than identifiers,
+  so they live in the public aspect as a literal. There is no option to override them; if
+  the private repo ever needs a different set, that is when a route gets designed.
+- *=sofka= is upstream's now*: 0.31.8 (ours, hand-patched) → 0.44.1 (their flake, their
+  =package.nix=, plus a home-manager module we do not use yet).
+
+
 
 * 11. How this inventory was produced
 

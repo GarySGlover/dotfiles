@@ -40,7 +40,6 @@
             imports =
               with inputs.self.modules.homeManager;
               [
-                devops
                 editor
                 environment
                 options

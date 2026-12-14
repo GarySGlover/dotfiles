@@ -5,6 +5,19 @@
 }:
 let
   secrets = import ../../../../../secrets/${config.home.username}-secrets.nix;
+
+  # List of { url; insteadOf; } pairs, e.g. to rewrite an HTTPS remote to an
+  # SSH one so git operations use SSH auth (keys/agent) instead of a
+  # credential helper / secondary auth method. Optional per-user secret.
+  urlRewrites = secrets.git_url_rewrites or [ ];
+  urlRewriteSettings = builtins.listToAttrs (
+    map (rewrite: {
+      name = rewrite.url;
+      value = {
+        insteadOf = rewrite.insteadOf;
+      };
+    }) urlRewrites
+  );
 in
 {
   config = {
@@ -64,6 +77,7 @@ in
             echo \"password=$pass\"; \
           }; f"
         ];
+        url = urlRewriteSettings;
       };
     };
   };

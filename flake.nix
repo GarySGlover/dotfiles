@@ -116,6 +116,7 @@
                   # Nix
                   nixfmt
                   nixd
+                  deadnix
 
                   # Emacs init development
                   glib
